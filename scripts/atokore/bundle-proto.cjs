@@ -95,6 +95,9 @@ function piece(s) {
   return head + 'try{\n' + s.code + '\n}catch(__atkBundleError){setTimeout(function(){throw __atkBundleError},0)}\n;\n';
 }
 const map = { mode, chunks: [] };
+// The OCR experiment (single mode): it runs only on the unbundled copy, so the page moves there once, quietly. This is
+// not a failure and shows no notice (the behaviour before 第20回).
+const redirectOnce = "(function(){try{if(sessionStorage.getItem('atkBundleFallback'))return;sessionStorage.setItem('atkBundleFallback','1')}catch(_){}location.replace('./index-src.html'+location.search+location.hash)})()";
 // A chunk that fails to load: the first time in this tab, open the unbundled copy (same data, same origin). The
 // flag stops a redirect loop (an offline worker may answer index-src.html with index.html). When the flag is already
 // set, the page would otherwise stay half-built with no way out, so it shows how to continue instead (once).
@@ -142,7 +145,7 @@ if (mode === 'inline') {
   const firstBody = scripts.find(s => s.start > bodyAt);
   const moved = scripts.filter(s => s.src || s.start > bodyAt);
   const ocrLoader = s => !s.src && /ATOKORE_RECEIPT_EXPERIMENTAL===true\)document\.write/.test(s.code);
-  const list = moved.map(s => ocrLoader(s) ? { ...s, code: "if(window.ATOKORE_RECEIPT_EXPERIMENTAL===true)" + fallback + ";", wrappable: false } : s);
+  const list = moved.map(s => ocrLoader(s) ? { ...s, code: "if(window.ATOKORE_RECEIPT_EXPERIMENTAL===true)" + redirectOnce + ";", wrappable: false } : s);
   let at = 0;
   for (const s of scripts) {
     if (!moved.includes(s)) continue;
