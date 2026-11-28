@@ -24,12 +24,12 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify only the two approved test files differ from the CI-green source
+      - name: Verify only the approved files differ from the CI-green source (two test files and the bundle prototype builder)
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git merge-base --is-ancestor e44bc9d2bc9d1803aec5707e8b71809ed71f6a03 HEAD
           actual="$(git diff --name-only e44bc9d2bc9d1803aec5707e8b71809ed71f6a03 HEAD | LC_ALL=C sort)"
-          expected="$(printf '%s\n' '.github/workflows/atokore-bundle-webkit.yml' 'tests/e2e-v19/bundle-pwa-v51.spec.cjs' | LC_ALL=C sort)"
+          expected="$(printf '%s\n' '.github/workflows/atokore-bundle-webkit.yml' 'scripts/atokore/bundle-proto.cjs' 'tests/e2e-v19/bundle-pwa-v51.spec.cjs' | LC_ALL=C sort)"
           test "$actual" = "$expected"
       - uses: actions/setup-node@v4
         with:

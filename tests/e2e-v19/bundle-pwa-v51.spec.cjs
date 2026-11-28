@@ -12,6 +12,17 @@ async function waitForWorker(page) {
     return reg.scope;
   });
 }
+// The stock card shows the kind (おむつ) as its own label and the rest of the name beside it, so the visible text is
+// never the stored name in one piece. Judge the card by its accessible name, visibility and quantity instead.
+async function expectStockCard(page, qty) {
+  const card = page.locator('#stockList [data-stock-id="501"]');
+  await expect(card).toBeVisible();
+  await expect(card).toHaveAttribute('aria-label', 'バンドル試験のおむつの詳細');
+  await expect(card).toContainText(qty + '袋');
+  return card;
+}
+const plusOn = card => card.locator('button.icon', { hasText: '＋' });
+const savedQty = page => page.evaluate(k => (JSON.parse(localStorage.getItem(k) || '{}').items || []).find(x => x.id === 501)?.qty, KEY);
 const seeded = () => baseState({ items: [{ id: 501, name: 'バンドル試験のおむつ', cat: 'ベビー', qty: 3, unit: '袋', place: '収納', expType: '期限なし', exp: '', usage: 0 }] });
 test.describe('bundle (E2E_BUNDLE) PWA acceptance', () => {
   test.skip(!process.env.E2E_BUNDLE, 'runs only against the bundle prototype (E2E_BUNDLE=chunks)');
@@ -29,24 +40,36 @@ test.describe('bundle (E2E_BUNDLE) PWA acceptance', () => {
       await ready(page);
       expect(await page.evaluate(() => items.map(x => x.name))).toEqual(['バンドル試験のおむつ']);
       await go(page, 'stock');
-      await expect(page.locator('#stockList [data-stock-id="501"]')).toContainText('バンドル試験のおむつ');
+      // The fallback copy is usable, not only shown: one tap on ＋ is saved.
+      await plusOn(await expectStockCard(page, 3)).click();
+      await expectStockCard(page, 4);
+      await expect.poll(() => savedQty(page)).toBe(4);
       expect(await page.evaluate(() => sessionStorage.getItem('atkBundleFallback'))).toBe('1');
-      // A second explicit visit while the failure persists must not loop.
-      // Check actual stock-screen usability, not merely the final URL.
+      // A second explicit visit while the failure persists must not loop, and must not leave a half-built page
+      // with no way out: it says so, keeps the data, and the way it offers leads to a usable stock screen.
       await page.goto(APP + 'index.html');
-      await page.waitForTimeout(1500);
+      const notice = page.locator('#atkBundleRecover');
+      await expect(notice).toBeVisible();
+      await expect(notice).toContainText('端末内のデータはそのままです');
       expect(new URL(page.url()).pathname).toBe(APP + 'index.html');
       expect(navigations.filter(p => p.endsWith('index-src.html')).length).toBe(1);
+      expect(await savedQty(page)).toBe(4);
+      for (const control of [notice.getByRole('link', { name: '予備の画面で開く' }), notice.getByRole('button', { name: 'もう一度読み込む' })]) {
+        const box = await control.boundingBox();
+        expect(box.height).toBeGreaterThanOrEqual(44);
+      }
+      await notice.getByRole('link', { name: '予備の画面で開く' }).click();
+      await page.waitForURL(/index-src\.html/);
       await ready(page);
       await go(page, 'stock');
-      await expect(page.locator('#stockList [data-stock-id="501"]')).toContainText('バンドル試験のおむつ');
+      await expectStockCard(page, 4);
       // Once the file is available again, the bundled app must recover with the same data.
       await page.unroute(broken);
       await page.goto(APP + 'index.html');
       await ready(page);
       await go(page, 'stock');
-      await expect(page.locator('#stockList [data-stock-id="501"]')).toContainText('バンドル試験のおむつ');
-      expect(await page.evaluate(() => items.map(x => x.name))).toEqual(['バンドル試験のおむつ']);
+      await expectStockCard(page, 4);
+      expect(await page.evaluate(() => items.map(x => [x.name, x.qty]))).toEqual([['バンドル試験のおむつ', 4]]);
     } finally { await ctx.close(); }
   });
   test('an update replaces worker, cache and chunk together; the app then starts offline from the new shell', async ({ page, context, browserName }) => {
@@ -77,7 +100,7 @@ test.describe('bundle (E2E_BUNDLE) PWA acceptance', () => {
       expect(scripts.some(s => s.includes(newChunk))).toBe(true);
       expect(scripts.some(s => s.includes(oldChunk))).toBe(false);
       expect(requested).not.toContain(oldChunk);
-      const shell = await page.evaluate(async v => { const n = (await caches.keys()).find(k => k.endsWith(':' + v)); return (await (await caches.open(n)).keys()).map(r => new URL(r.url()).pathname.split('/').pop()); }, newVersion);
+      const shell = await page.evaluate(async v => { const n = (await caches.keys()).find(k => k.endsWith(':' + v)); return (await (await caches.open(n)).keys()).map(r => new URL(r.url).pathname.split('/').pop()); }, newVersion);
       expect(shell).toContain(newChunk);
       expect(shell).not.toContain(oldChunk);
       expect(await page.evaluate(() => items.map(x => x.name))).toEqual(['バンドル試験のおむつ']);

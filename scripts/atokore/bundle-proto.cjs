@@ -95,7 +95,19 @@ function piece(s) {
   return head + 'try{\n' + s.code + '\n}catch(__atkBundleError){setTimeout(function(){throw __atkBundleError},0)}\n;\n';
 }
 const map = { mode, chunks: [] };
-const fallback = "(function(){try{if(sessionStorage.getItem('atkBundleFallback'))return;sessionStorage.setItem('atkBundleFallback','1')}catch(_){}location.replace('./index-src.html'+location.search+location.hash)})()";
+// A chunk that fails to load: the first time in this tab, open the unbundled copy (same data, same origin). The
+// flag stops a redirect loop (an offline worker may answer index-src.html with index.html). When the flag is already
+// set, the page would otherwise stay half-built with no way out, so it shows how to continue instead (once).
+const fallback = "(function(){var f;try{f=sessionStorage.getItem('atkBundleFallback');if(!f)sessionStorage.setItem('atkBundleFallback','1')}catch(_){}" +
+  "if(!f){location.replace('./index-src.html'+location.search+location.hash);return}" +
+  "if(window.__atkBundleNotice)return;window.__atkBundleNotice=1;" +
+  "var show=function(){var d=document.createElement('div');d.id='atkBundleRecover';d.setAttribute('role','alert');" +
+  "d.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:2147483647;background:#fff;color:#222;border-top:3px solid #c0392b;padding:16px;font:16px/1.6 sans-serif';" +
+  "d.innerHTML='<p style=\\'margin:0 0 8px\\'>アプリの一部を読み込めませんでした。端末内のデータはそのままです。</p>" +
+  "<a href=\\'./index-src.html\\' style=\\'display:inline-flex;align-items:center;min-height:44px;padding:0 16px;margin:0 8px 0 0;background:#c0392b;color:#fff;border-radius:8px;text-decoration:none\\'>予備の画面で開く</a>" +
+  "<button type=\\'button\\' onclick=\\'location.reload()\\' style=\\'min-height:44px;padding:0 16px;font:inherit\\'>もう一度読み込む</button>';" +
+  "(document.body||document.documentElement).appendChild(d)};" +
+  "document.readyState==='loading'?document.addEventListener('DOMContentLoaded',show):show()})()";
 function writeChunk(list, n) {
   let code = '', line = 1; const files = [];
   for (const s of list) {
