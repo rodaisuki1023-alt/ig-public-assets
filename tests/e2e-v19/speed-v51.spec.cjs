@@ -160,23 +160,26 @@ test('keyboard / VoiceOver focus stays on the same row across the redraw after �
 });
 
 // 通常CI再開の回 (WebKit CI, #119 393e178): stock cards that a browser may skip (content-visibility) left
-// the pictures of cards below the screen unloaded in WebKit. The cards are drawn normally again; this keeps
-// it that way in any browser, and checks that a card below the screen has its picture without scrolling.
+// the pictures of cards near the screen unloaded in WebKit. The cards are drawn normally again; this keeps it
+// that way in any browser. The pictures are lazy on purpose (第11回): one far below the screen may wait until
+// it comes near (WebKit waits longer than Chromium), so the check scrolls to the last card and expects its
+// picture then (WebKit CI 013c623: the first version of this test expected it without scrolling — wrong).
 for (const width of [320, 430]) {
-  test(`stock cards are never skipped, and a card below the screen has its picture loaded (${width}px)`, async ({ page }) => {
+  test(`stock cards are never skipped, and the picture of a card below the screen loads when scrolled to (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 568 });
     const items = Array.from({ length: 12 }, (_, i) => ({ id: 101 + i, name: ['パンパース さらさらケア おむつ テープ M', 'グーン モレ0へ おむつ パンツ L', '明治 ほほえみ 粉ミルク 缶'][i % 3], unit: '袋', qty: 2, cat: 'ベビー', place: '収納', expType: '期限なし', exp: '', usage: 1 }));
     await open(page, { [KEY]: baseState({ items }) });
     await go(page, 'stock');
-    const facts = () => page.evaluate(() => [...document.querySelectorAll('#stockList > [data-stock-id]')].map(c => ({
-      cv: getComputedStyle(c).contentVisibility || 'visible', below: c.getBoundingClientRect().top > innerHeight,
-      img: (c.querySelector('.atk-row-brand img') || {}).naturalWidth ?? null })));
-    await expect.poll(async () => (await facts()).filter(f => f.below && f.img === 0).length).toBe(0);
-    const f = await facts();
+    const cards = () => page.evaluate(() => [...document.querySelectorAll('#stockList > [data-stock-id]')].map(c => ({
+      cv: getComputedStyle(c).contentVisibility || 'visible', below: c.getBoundingClientRect().top > innerHeight })));
+    const f = await cards();
     expect(f.length).toBe(12); expect(f.some(x => x.below)).toBe(true);
     expect(f.every(x => x.cv === 'visible')).toBe(true);
+    const last = page.locator('#stockList > [data-stock-id="112"]');
+    await last.scrollIntoViewIfNeeded();
+    await expect.poll(() => last.locator('.atk-row-brand img').evaluate(i => i.naturalWidth), { timeout: 10000 }).toBeGreaterThan(0);
     await page.getByRole('button', { name: /写真なし・詳細一覧/ }).click();
-    expect((await facts()).every(x => x.cv === 'visible')).toBe(true);
+    expect((await cards()).every(x => x.cv === 'visible')).toBe(true);
     expect(page.__errors).toEqual([]);
   });
 }
