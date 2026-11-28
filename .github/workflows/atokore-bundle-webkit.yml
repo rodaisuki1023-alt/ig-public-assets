@@ -1,0 +1,57 @@
+# Isolated ordinary bundled-build acceptance for Draft PR #119.
+# PR path filters use the whole PR diff; later updates may rerun this job.
+name: Atokore bundle WebKit acceptance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/atokore-bundle-webkit.yml'
+permissions:
+  contents: read
+concurrency:
+  group: atokore-bundle-webkit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bundle-webkit:
+    if: github.event.pull_request.number == 119 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'claude/atokore-v51-ux3-20261128'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
+      options: --shm-size=1gb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify only the approved files differ from the CI-green source (two test files and the bundle prototype builder)
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git merge-base --is-ancestor e44bc9d2bc9d1803aec5707e8b71809ed71f6a03 HEAD
+          actual="$(git diff --name-only e44bc9d2bc9d1803aec5707e8b71809ed71f6a03 HEAD | LC_ALL=C sort)"
+          expected="$(printf '%s\n' '.github/workflows/atokore-bundle-webkit.yml' 'scripts/atokore/bundle-proto.cjs' 'tests/e2e-v19/bundle-pwa-v51.spec.cjs' | LC_ALL=C sort)"
+          test "$actual" = "$expected"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test tools (pinned versions)
+        run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 acorn@8.18.0
+      - name: Bundled build WebKit ordinary regression and fallback
+        env:
+          E2E_BUNDLE: chunks
+          E2E_BUNDLE_CSS: '1'
+        run: |
+          export E2E_ACORN="$(node -p 'require.resolve("acorn")')"
+          npx --no-install playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit household-google-v40 household-sync-v37
+          npx --no-install playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit --grep-invert 'household-(google-v40|sync-v37)\.spec\.cjs'
+      - name: Bundled build Chromium ordinary PWA acceptance
+        env:
+          E2E_BUNDLE: chunks
+          E2E_BUNDLE_CSS: '1'
+          E2E_SKIP_WEBKIT: '1'
+        run: |
+          export E2E_ACORN="$(node -p 'require.resolve("acorn")')"
+          npx --no-install playwright test -c tests/e2e-v19/playwright.config.cjs --project=chromium bundle-pwa-v51.spec.cjs
