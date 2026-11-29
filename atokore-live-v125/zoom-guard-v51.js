@@ -3,7 +3,8 @@
  * - Double-tap / quick repeated taps (for example on − ＋): `touch-action: manipulation` on the page. Panning and
  *   scrolling are unchanged, and taps are not delayed or merged.
  * - Two-finger pinch: Safari's gesture events (the Safari tab and the home-screen app both send them) are
- *   cancelled. Nothing listens to touchmove, so scrolling stays on the fast path. A pinch that starts on a photo
+ *   cancelled, and the controls (buttons, − ＋, rows, tabs, fields) also carry touch-action: pan-x pan-y, so the
+ *   browser itself does not start a pinch on them. Nothing listens to touchmove, so scrolling stays on the fast path. A pinch that starts on a photo
  *   shown for viewing (product photo, photo preview, whole receipt, or anything marked data-atk-zoomable) still
  *   zooms, so details can be seen.
  * - Text fields zooming in on focus: iOS zooms when a field's text is under 16px; display.js already keeps every
@@ -37,7 +38,11 @@ function guarded(target){
 const stop=e=>{if(guarded(e.target))e.preventDefault()};
 for(const type of ['gesturestart','gesturechange','gestureend'])doc.addEventListener(type,stop,{passive:false});
 const style=doc.createElement('style');style.id='atokoreZoomGuardStyles';
-style.textContent='html.atk-zoom-guard{touch-action:manipulation}'+
+// The controls also say "pan only" (no pinch) to the browser itself, in case a Safari version does not let the
+// gesture events be cancelled. Scrolling (pan) stays on them; a photo shown for viewing is never one of them.
+const CONTROLS=['button','[role=button]','a','label','input','select','textarea','.qty','.tabs','.top','.chip','.chips','#stockList [data-stock-id]','#buyList [data-buy-id]']
+ .map(s=>'html.atk-zoom-guard '+s).join(',');
+style.textContent='html.atk-zoom-guard{touch-action:manipulation}'+CONTROLS+'{touch-action:pan-x pan-y}'+
  '.atk-zoom-note{font-size:12px;color:#667085;line-height:1.5;margin:0 0 4px}';
 (doc.head||doc.documentElement).appendChild(style);
 apply();

@@ -23,6 +23,9 @@ test('by default: no double-tap zoom, no pinch on the app; the viewport is uncha
   expect(await touchAction(page)).toBe('manipulation');                      // panning stays, double-tap zoom goes
   for (const sel of ['#stockList [data-stock-id="1"]', '#stockList [data-stock-id="1"] .qty button', '.tabs', 'body', '#stockSearch'])
     expect(await pinch(page, sel), sel).toEqual([true, true, true]);
+  // The controls also tell the browser "pan only" (scrolling kept, no pinch).
+  for (const sel of ['#stockList [data-stock-id="1"]', '#stockList [data-stock-id="1"] .qty button', '.tabs', '#stockSearch', '[data-atk-view="row"]'])
+    expect(await page.locator(sel).first().evaluate(e => getComputedStyle(e).touchAction), sel).toBe('pan-x pan-y');
   expect(await prefs(page)).toBe(null);                                     // nothing is written until a choice is made
   expect(page.__errors).toEqual([]);
 });
@@ -37,6 +40,8 @@ test('a pinch that starts on a photo shown for viewing still zooms (product phot
   });
   for (const sel of ['#zz .atk-detail-photo', '#zz .atk-photo-preview', '#zz .receiptWhole img', '#zz .receiptWhole canvas', '#zz [data-atk-zoomable] span'])
     expect(await pinch(page, sel), sel).toEqual([false, false, false]);
+  for (const sel of ['#zz .atk-detail-photo', '#zz .atk-photo-preview', '#zz .receiptWhole img'])
+    expect(await page.locator(sel).evaluate(e => getComputedStyle(e).touchAction), sel).not.toBe('pan-x pan-y');
   expect(await pinch(page, '#zz .receiptWhole summary'), 'the summary row is not a photo').toEqual([true, true, true]);
 });
 
@@ -51,6 +56,7 @@ test('表示設定 → 画面の拡大: two clear choices; allowing brings pinch
   await allow.click();
   await expect(page.locator('html')).not.toHaveClass(/atk-zoom-guard/);
   expect(await touchAction(page)).toBe('auto');
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector('.tabs')).touchAction)).toBe('auto');
   expect(await pinch(page, 'body')).toEqual([false, false, false]);
   await expect(page.getByRole('group', { name: '画面の拡大' }).getByRole('button', { name: /拡大できる/ })).toHaveAttribute('aria-pressed', 'true');
   expect(await prefs(page)).toEqual({ font: 'large', stockView: 'row', allowZoom: true });
