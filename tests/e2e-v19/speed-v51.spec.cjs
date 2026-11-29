@@ -178,7 +178,7 @@ for (const width of [320, 430]) {
     const last = page.locator('#stockList > [data-stock-id="112"]');
     await last.scrollIntoViewIfNeeded();
     await expect.poll(() => last.locator('.atk-row-brand img').evaluate(i => i.naturalWidth), { timeout: 10000 }).toBeGreaterThan(0);
-    await page.getByRole('button', { name: /写真なし・詳細一覧/ }).click();
+    await page.getByRole('button', { name: /詳細一覧/ }).click();
     expect((await cards()).every(x => x.cv === 'visible')).toBe(true);
     expect(page.__errors).toEqual([]);
   });

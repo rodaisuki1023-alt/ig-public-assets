@@ -57,12 +57,25 @@ function foodMonthFor(item){
  const d=root.AtokoreBabyFood?.describe?.(item);
  return d?.id&&Number.isInteger(d.month)?d.month:foodMonth(item?.name);
 }
-const api={stockLabel,inverseCounters,foodMonth,foodMonthLabel,foodMonthFor};
+const api={stockLabel,inverseCounters,foodMonth,foodMonthLabel,foodMonthFor,VIEWS:['cards','list','row']};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 root.AtokorePolish=api;
 if(!doc)return;
-let undo=null,undoTimer=null,mode='cards';
-try{mode=JSON.parse(root.localStorage.getItem(PREF)||'{}').stockView==='list'?'list':'cards'}catch(_){}
+// 第24回 (owner-approved mock): three stock views, 写真3列 (cards) / 詳細一覧 (list) / 1行表示 (row). A saved choice is
+// always kept. Without one, a person who already has products keeps the 写真3列 they have been seeing; a new person
+// (no products yet) starts with 1行表示, and that choice is saved so it does not change when products are added.
+const VIEWS=['cards','list','row'];
+let undo=null,undoTimer=null,mode=null;
+try{const v=JSON.parse(root.localStorage.getItem(PREF)||'{}').stockView;if(VIEWS.includes(v))mode=v}catch(_){}
+function savePref(m){try{const p=JSON.parse(root.localStorage.getItem(PREF)||'{}');root.localStorage.setItem(PREF,JSON.stringify({...p,stockView:m}));return true}catch(_){return false}}
+function currentMode(){
+ if(mode)return mode;
+ // Decided only once the products are known; until then nothing is saved (an existing person is never taken for new).
+ let has=null;try{if(Array.isArray(items))has=items.length>0}catch(_){}
+ if(has===null)return 'cards';
+ mode=has?'cards':'row';if(mode==='row')savePref(mode);
+ return mode;
+}
 function message(t){root.notifyAtokoreV125H?.(t)}
 function persist(next){
  root.AtokoreDataSafety?.assertWritable?.();
@@ -255,18 +268,41 @@ function replenish(id){
  root.addStockOneToBuyV125H?.(item.id);root.renderHome?.();
  doc.querySelectorAll('[data-atk-replenish]').forEach(b=>{if(b.dataset.atkReplenish===String(id)){b.disabled=true;b.textContent='買い物に追加済み'}});
 }
+// 第24回: the top of the stock screen in one order — search, categories, the three views (one row), then 並び順 and
+// 複数選択 side by side. The bulk card's explanation moves into the selection bar, where it applies. Nothing is
+// removed: the same elements (ids, handlers) are only placed.
+function arrangeTop(page,toggle){
+ const chips=doc.getElementById('catChips');
+ if(chips&&toggle.previousElementSibling!==chips)chips.after(toggle);
+ let tools=doc.getElementById('atkStockTools');
+ if(!tools){tools=doc.createElement('div');tools.id='atkStockTools';tools.className='atk-stock-tools'}
+ const anchor=doc.getElementById('atkCompactPlenty')&&doc.getElementById('atkCompactPlenty').previousElementSibling===toggle?doc.getElementById('atkCompactPlenty'):toggle;
+ if(tools.previousElementSibling!==anchor)anchor.after(tools);
+ const sort=doc.getElementById('atkStockSort'),select=doc.getElementById('stockSelectToggle');
+ if(sort&&sort.parentElement!==tools)tools.prepend(sort);
+ if(select&&select.parentElement!==tools){
+  const card=select.closest('.row'),bar=doc.getElementById('stockBulkActions');
+  tools.append(select);
+  const note=card&&card.querySelector('.grow');
+  if(note&&bar){note.classList.add('atk-bulk-note');bar.prepend(note)}
+  if(card&&!card.querySelector('button,input,select'))card.hidden=true;
+ }
+}
 function renderList(){
  const page=doc.getElementById('pg-stock'),list=doc.getElementById('stockList');if(!page||!list)return;
+ const m=currentMode();
  let toggle=doc.getElementById('atkStockView');
- if(!toggle){toggle=doc.createElement('div');toggle.id='atkStockView';toggle.className='atk-stock-view';toggle.setAttribute('role','group');toggle.setAttribute('aria-label','ストックの表示方法');toggle.innerHTML='<button type="button" data-atk-view="cards">写真付き3列</button><button type="button" data-atk-view="list">写真なし・詳細一覧</button>';doc.getElementById('stockSearch')?.insertAdjacentElement('beforebegin',toggle)}
- toggle.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.atkView===mode)));
- page.classList.toggle('atk-stock-list-mode',mode==='list');
+ if(!toggle){toggle=doc.createElement('div');toggle.id='atkStockView';toggle.className='atk-stock-view';toggle.setAttribute('role','group');toggle.setAttribute('aria-label','ストックの表示方法');toggle.innerHTML='<button type="button" data-atk-view="cards">写真3列</button><button type="button" data-atk-view="list">詳細一覧</button><button type="button" data-atk-view="row">1行表示</button>';doc.getElementById('stockSearch')?.insertAdjacentElement('beforebegin',toggle)}
+ arrangeTop(page,toggle);
+ toggle.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.atkView===m)));
+ page.classList.toggle('atk-stock-list-mode',m==='list'||m==='row');
+ page.classList.toggle('atk-stock-row-mode',m==='row');
  const data=snapshot().items;
  const rows=[...list.querySelectorAll('[data-stock-id]')];
  for(const row of rows){
   const item=data.find(x=>String(x.id)===row.dataset.stockId);if(!item)continue;
   const count=row.querySelector('.bf-stock-count');if(count)count.textContent=stockLabel(item);
-  if(mode!=='list')continue;
+  if(m==='cards')continue;
   const title=row.querySelector('.name'),meta=row.querySelector('.meta');
   if(title){const food=root.AtokoreBabyFood?.isRecord(item);const d=food?root.AtokoreBabyFood.describe(item):null;title.textContent=d?.id?[d.maker,d.name,(root.AtokoreStockSort?.mode?.()||'category')==='category'?'':d.age,d.amount,d.format].filter(Boolean).join(' '):item.name;title.title=item.name}
   if(meta){meta.textContent=item.qtyBasis==='unopened'?'未開封の予備'+(item.inUse?'・使用中あり':''):'';meta.hidden=!meta.textContent}
@@ -276,7 +312,7 @@ function renderList(){
  }
  // W2 item 8: category headings only for the category order; priority orders run across categories.
  for(const h of list.querySelectorAll('.atk-stock-category'))h.remove();
- if(mode==='list'&&(root.AtokoreStockSort?.mode?.()||'category')==='category'){
+ if(m!=='cards'&&(root.AtokoreStockSort?.mode?.()||'category')==='category'){
   const groups=new Map();
   for(const row of rows){const item=data.find(x=>String(x.id)===row.dataset.stockId);const category=root.AtokoreBabyFood?.isRecord(item)?'離乳食':item?.cat||'その他';if(!groups.has(category))groups.set(category,[]);groups.get(category).push(row)}
   for(const h of list.querySelectorAll('.atk-stock-category'))h.remove();
@@ -295,8 +331,8 @@ for(const name of ['renderStock']){
 }
 doc.addEventListener('click',e=>{
  const view=e.target.closest?.('[data-atk-view]');
- if(view){const selected=view.dataset.atkView;if(!['cards','list'].includes(selected)||selected===mode)return;mode=selected;
-  try{const p=JSON.parse(root.localStorage.getItem(PREF)||'{}');root.localStorage.setItem(PREF,JSON.stringify({...p,stockView:mode}))}catch(_){message('表示は切り替えましたが、次回のために保存できませんでした')}
+ if(view){const selected=view.dataset.atkView;if(!VIEWS.includes(selected)||selected===mode)return;mode=selected;
+  if(!savePref(mode))message('表示は切り替えましたが、次回のために保存できませんでした');
   root.renderStock?.();return;
  }
  const add=e.target.closest?.('[data-atk-replenish]');if(add){e.preventDefault();e.stopPropagation();replenish(add.dataset.atkReplenish)}

@@ -11,7 +11,7 @@
 const doc=typeof document!=='undefined'?document:null,L=root.AtokoreStockLevels,UI=root.AtokoreStockLevelsUI;
 if(!doc||!L||!UI)return;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let open=null,recent=null,recentTimer=0;
+let open=null,recent=null,recentTimer=0,menu=null;
 const UNDO_MS=8000;
 // Display setting (Muse 4th; was a comparison prototype): in 横1列, products judged 余裕あり may be
 // shown as ONE short line; そろそろ／買う／要確認 keep the three one-tap buttons. Off by default (the
@@ -21,6 +21,21 @@ const COMPACT_KEY='atokoreStockCompactPlentyV1';
 function compactOn(){try{return root.localStorage.getItem(COMPACT_KEY)==='1'}catch(_){return false}}
 function list(){try{return Array.isArray(items)?items:[]}catch(_){return []}}
 const SRC={manual:'自分',estimate:'見積',count:'在庫数',none:''};
+// 第24回 1行表示: one chip with the current level (text, not only colour). Tapping it opens a small menu with the
+// three levels to choose from explicitly; nothing cycles and nothing changes until a level is chosen. Choosing the
+// level that is already set just closes the menu; a chosen level can be returned to the automatic one (在庫数／見積).
+function chip(x){
+ const t=UI.today(),d=L.displayLevel(x,t),check=d.source==='manual'?UI.manualState(x,t):null;
+ const level=d.level==='unknown'||check?'unknown':d.level,src=check?'要確認':d.level==='unknown'?'要確認':SRC[d.source]||'';
+ const id=Number(x.id),name=String(x.name||'商品'),label=d.level==='unknown'?'確認':d.label;
+ const say=name+'の残りの目安：'+label+(src?'（'+src+'）':'');
+ const undo=recent&&recent.id===id?'<button type="button" class="atk-lv-undo atk-lv-row-undo" data-atk-lv-undo aria-label="'+esc(name+'の目安の変更を元に戻す')+'">戻す</button>':'';
+ const isOpen=menu===id;
+ const item=lv=>'<button type="button" role="menuitemradio" class="atk-lv-menu-item atk-lv-'+lv+'" data-atk-lv-pick="'+lv+'" aria-checked="'+(x.level===lv)+'">'+(x.level===lv?'✓ ':'')+esc(L.LABEL[lv])+'</button>';
+ const auto=L.LEVELS.includes(x.level)?'<button type="button" role="menuitem" class="atk-lv-menu-item atk-lv-menu-auto" data-atk-lv-pick="auto">自動（在庫数・見積）に戻す</button>':'';
+ const list=isOpen?'<div class="atk-lv-menu" role="menu" aria-label="'+esc(name+'の残りの目安を選ぶ')+'"><p class="atk-lv-menu-now">いま：'+esc(label+(src?'（'+src+'）':''))+'</p>'+L.LEVELS.map(item).join('')+auto+'</div>':'';
+ return '<div class="atk-lv atk-lv-row" data-atk-lv="'+id+'"><button type="button" class="atk-lv-chip atk-lv-'+level+'" data-atk-lv-menu aria-haspopup="menu" aria-expanded="'+isOpen+'" aria-label="'+esc(say+'。タップで変更')+'">'+esc(label)+'</button>'+undo+list+'</div>';
+}
 function mark(x,listMode){
  const t=UI.today(),d=L.displayLevel(x,t),check=d.source==='manual'?UI.manualState(x,t):null;
  const level=d.level==='unknown'||check?'unknown':d.level,src=check?'要確認':d.level==='unknown'?'要確認':SRC[d.source]||'';
@@ -44,19 +59,22 @@ function toggleHTML(){
  if(!t){t=doc.createElement('label');t.id='atkCompactPlenty';t.className='atk-compact-toggle';
   t.innerHTML='<input type="checkbox" data-atk-compact><span><b>「余裕あり」を1行で短く表示</b><small>多くの商品を1画面で見られます。「余裕あり」の商品の変更は2タップになります。</small></span>'}
  if(t.previousElementSibling!==view)view.after(t);
- t.hidden=!page.classList.contains('atk-stock-list-mode');
+ // Shown in 詳細一覧 only: 1行表示 already lists every product on one line (第24回).
+ t.hidden=!page.classList.contains('atk-stock-list-mode')||page.classList.contains('atk-stock-row-mode');
  t.querySelector('input').checked=compactOn();
  page.classList.toggle('atk-stock-compact',compactOn()&&!t.hidden);
 }
 function decorate(){
  toggleHTML();
- const listMode=doc.getElementById('pg-stock')?.classList.contains('atk-stock-list-mode');
+ const page=doc.getElementById('pg-stock'),listMode=page?.classList.contains('atk-stock-list-mode'),rowMode=!!page?.classList.contains('atk-stock-row-mode');
+ if(!rowMode)menu=null;
  const data=new Map(list().map(x=>[String(x.id),x]));
  for(const row of doc.querySelectorAll('#stockList [data-stock-id]')){
   const x=data.get(row.dataset.stockId);row.querySelectorAll(':scope > .atk-lv, .atk-lv-tag').forEach(n=>n.remove());if(!x)continue;
-  const w=doc.createElement('div');w.innerHTML=mark(x,listMode);
+  const w=doc.createElement('div');w.innerHTML=rowMode?chip(x):mark(x,listMode);
   const art=listMode?null:row.querySelector('.atk-row-brand');
-  row.classList.toggle('atk-row-compact',listMode&&!!w.querySelector('.atk-lv-compact'));
+  row.classList.toggle('atk-row-compact',listMode&&!rowMode&&!!w.querySelector('.atk-lv-compact'));
+  row.classList.toggle('atk-row-menu-open',rowMode&&menu===Number(x.id));
   if(art)art.append(w.firstElementChild);else row.append(w.firstElementChild);
   days(row,x);
  }
@@ -77,6 +95,39 @@ function days(row,x){
  const host=row.querySelector('.bf-stock-count')||row.querySelector('.grow .meta')||row.querySelector('.grow');
  if(host&&host.classList.contains('bf-stock-count'))host.after(n);else if(host)host.append(n);else row.append(n);
 }
+// 1行表示 chip and menu (第24回). The same setLevelFor and the same undo as the 横1列 buttons.
+function pick(id,lv){
+ const x=list().find(i=>Number(i.id)===id);menu=null;if(!x){decorate();return}
+ const prev=L.LEVELS.includes(x.level)?x.level:null,next=lv==='auto'?null:lv;
+ if(next===prev){decorate();return}                     // the level already chosen: nothing changes
+ clearTimeout(recentTimer);recent={id,prev,prevAt:x.levelAt,now:next||undefined};
+ recentTimer=setTimeout(()=>{recent=null;decorate()},UNDO_MS);
+ if(!UI.setLevelFor(id,next)){recent=null;decorate()}
+}
+doc.addEventListener('click',e=>{
+ const m=e.target.closest?.('[data-atk-lv-menu],[data-atk-lv-pick]');
+ if(m&&m.closest('#stockList')){
+  e.stopPropagation();
+  const id=Number(m.closest('[data-atk-lv]').dataset.atkLv);
+  if(m.hasAttribute('data-atk-lv-menu')){
+   menu=menu===id?null:id;decorate();
+   if(menu===id){
+    // Near the bottom of the screen (under it sits the tab bar) the menu opens upwards, so all three choices show.
+    const box=doc.querySelector('[data-atk-lv="'+id+'"]'),list=box?.querySelector('.atk-lv-menu');
+    if(box&&list&&box.getBoundingClientRect().bottom>root.innerHeight*0.55)list.classList.add('atk-lv-menu-up');
+    box?.querySelector('[data-atk-lv-pick]')?.focus({preventScroll:true});
+   }
+   return;
+  }
+  pick(id,m.dataset.atkLvPick);doc.querySelector('[data-atk-lv="'+id+'"] [data-atk-lv-menu]')?.focus();return;
+ }
+ // A tap anywhere else closes an open menu without changing anything.
+ if(menu!==null&&!e.target.closest?.('.atk-lv-menu')){menu=null;decorate()}
+},true);
+doc.addEventListener('keydown',e=>{
+ if(e.key!=='Escape'||menu===null)return;
+ const id=menu;menu=null;decorate();doc.querySelector('[data-atk-lv="'+id+'"] [data-atk-lv-menu]')?.focus();
+});
 doc.addEventListener('click',e=>{
  const t=e.target.closest?.('[data-atk-lv-open],[data-atk-lv-set],[data-atk-lv-undo]');if(!t)return;
  const box=t.closest('[data-atk-lv]');if(!box||!box.closest('#stockList'))return;
