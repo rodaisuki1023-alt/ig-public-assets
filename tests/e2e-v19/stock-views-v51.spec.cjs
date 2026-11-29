@@ -227,13 +227,17 @@ function sizes() {
   s.items.push({ id: 99, name: '卵', cat: '食料品', qty: 6, unit: '個', place: '冷蔵庫', expType: '期限なし', exp: '', usage: 1 });
   return s;
 }
-for (const width of [375, 390, 393, 430]) test(`${width}px 1行表示: short name one line, long at most two, M / L / パンツ L readable, rows 48–56px`, async ({ page }) => {
+// Letters are wider on some phones and in WebKit (CI cut the M of テープ M): the same checks with wider letters too.
+for (const [width, wide] of [[375, false], [390, false], [393, false], [430, false], [375, true], [393, true]]) test(`${width}px${wide ? ' wide letters' : ''} 1行表示: short name one line, long at most two, M / L / パンツ L readable, rows 48–56px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 852 });
   await open(page, { [KEY]: sizes(), [PREF]: { stockView: 'row' } });
   await go(page, 'stock');
+  // The phone's letters are known before the list is drawn: wider letters first, then the list is drawn again.
+  if (wide) { await page.addStyleTag({ content: '#stockList .name{letter-spacing:.12em!important}' }); await page.evaluate(() => window.renderStock()); }
   const f = await page.evaluate(() => {
     const lines = n => Math.round(n.getBoundingClientRect().height / parseFloat(getComputedStyle(n).lineHeight));
-    const shown = n => { const t = n.textContent, node = n.firstChild, box = n.getBoundingClientRect(), r = document.createRange(); r.setStart(node, t.length - 1); r.setEnd(node, t.length); const b = r.getBoundingClientRect(); return b.bottom <= box.bottom + 1 && b.right <= box.right + 1; };
+    // The last three letters of the name (the size, e.g. "プ M") are on screen inside the name box.
+    const shown = n => { const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT); let node = null; while (w.nextNode()) node = w.currentNode; const t = node.textContent, box = n.getBoundingClientRect(), r = document.createRange(); r.setStart(node, Math.max(0, t.length - 3)); r.setEnd(node, t.length); return [...r.getClientRects()].every(b => b.bottom <= box.bottom + 1 && b.right <= box.right + 1 && b.top >= box.top - 1); };
     const row = id => document.querySelector('#stockList [data-stock-id="' + id + '"]');
     return {
       egg: [lines(row(99).querySelector('.name')), Math.round(row(99).getBoundingClientRect().height)],
@@ -263,4 +267,34 @@ test('320px 1行表示: the name has the whole first line; picture, chip and −
   });
   expect(f.nameAbove).toBe(true); expect(f.band).toBe(true); expect(f.height).toBeLessThanOrEqual(90);
   await noSideScroll(page);
+});
+
+// 第25回 (WebKit CI): the view buttons and the tools row are placed once. A later redraw — choosing a category that
+// shows sub-filters under the categories, or any other redraw — never takes them out of the page and puts them back,
+// because a tap that lands while that happens is dropped by WebKit.
+test('the view buttons are never moved by later redraws, so a tap on them always switches the view', async ({ page }) => {
+  await open(page, { [KEY]: many(), [PREF]: { stockView: 'cards' } });
+  await go(page, 'stock');
+  await page.evaluate(() => {
+    window.__moved = [];
+    new MutationObserver(ms => { for (const m of ms) for (const n of m.removedNodes) if (['atkStockView', 'atkStockTools'].includes(n.id) || n.querySelector?.('#atkStockView')) window.__moved.push(n.id || n.className); })
+      .observe(document.getElementById('pg-stock'), { childList: true, subtree: true });
+  });
+  await page.locator('#catChips button', { hasText: 'ベビー' }).click();
+  await expect(page.locator('.bf-stock-subfilters')).toBeVisible();
+  await page.locator('#catChips button', { hasText: 'すべて' }).click();
+  for (let i = 0; i < 3; i++) await page.evaluate(() => window.renderStock());
+  expect(await page.evaluate(() => window.__moved)).toEqual([]);
+  await view(page, 'list');
+  await expect(page.locator('#pg-stock')).toHaveClass(/atk-stock-list-mode/);
+  expect(page.__errors).toEqual([]);
+});
+
+// 第25回: which words are kept at the end (display only; head + tail is always exactly the saved name).
+test('size words kept at the end of a long name: brand words may be cut, the size never', async ({ page }) => {
+  await open(page, { [KEY]: baseState() });
+  const r = await page.evaluate(() => ['パンパース さらさらケア おむつ テープ M', 'パンパース さらさらケア パンツ L', 'ゴミ袋 45L 50枚', 'ムーニー おしりふき 詰替 80枚×3',
+    'はいはい 粉ミルク 810g 大缶', 'トイレットペーパー 12ロール ダブル', '卵', '食器用洗剤 詰替 大容量', 'M'].map(n => { const [h, t] = window.AtokorePolish.sizeTail(n); return { ok: h + t === n, t }; }));
+  expect(r.every(x => x.ok)).toBe(true);
+  expect(r.map(x => x.t)).toEqual(['テープ M', 'パンツ L', '45L 50枚', '詰替 80枚×3', '810g 大缶', '', '', '', '']);
 });

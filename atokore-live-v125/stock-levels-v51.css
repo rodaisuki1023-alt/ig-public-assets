@@ -258,6 +258,11 @@ body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .atk-lv-chip{mi
 body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .qty b{min-width:2.4em!important}
 body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .atk-stock-category{margin:4px 0 0!important;padding:0 2px!important}
 body #pg-stock.atk-stock-row-mode .atk-stock-hint{display:none!important}
+/* The words that tell sizes apart (テープ M, 45L 50枚) are kept apart by polish-v44 and always shown at the end;
+   only the words before them are cut after two lines. Letter widths differ between phones (WebKit in CI cut "M"). */
+body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-split{display:flex!important;align-items:flex-end;-webkit-line-clamp:unset!important;overflow:visible!important}
+body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-split .atk-nm-head{flex:0 1 auto;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-split .atk-nm-tail{flex:none;white-space:nowrap;margin-left:.25em}
 /* 370–392px (e.g. iPhone SE 375): a little narrower chip and count so the name keeps sizes such as M / L readable. */
 @media (min-width:370px) and (max-width:392px){
  body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .atk-lv-chip{font-size:11px!important;padding:0 5px!important;letter-spacing:-.02em}

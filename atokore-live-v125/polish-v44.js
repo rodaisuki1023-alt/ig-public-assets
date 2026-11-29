@@ -57,7 +57,25 @@ function foodMonthFor(item){
  const d=root.AtokoreBabyFood?.describe?.(item);
  return d?.id&&Number.isInteger(d.month)?d.month:foodMonth(item?.name);
 }
-const api={stockLabel,inverseCounters,foodMonth,foodMonthLabel,foodMonthFor,VIEWS:['cards','list','row']};
+// 第25回 1行表示: a long name is cut after two lines, so the words that tell sizes apart (テープ M / パンツ L,
+// 45L 50枚, 80枚×3) are kept apart and always shown at the end. Display only: the saved name is never changed and
+// head + tail is exactly the name. Fonts differ between phones, so this does not depend on how wide letters are.
+const SIZE_WORD=/^(?:新生児|NB|S|M|L|LL|XL|XXL|XXXL|BIG|ビッグ|ビッグより大きい(?:サイズ)?|\d+(?:[.,]\d+)?(?:cm|mm|m|g|kg|mg|ml|mL|ML|l|L|枚|個|袋|本|缶|ロール|パック|入り?|錠|包|食|回分|組|足)(?:[×xX＊*]\d+[^\s]*)?)$/;
+function sizeTail(name){
+ const text=String(name??''),words=text.split(/(\s+)/);
+ if(words.length<3)return [text,''];
+ const last=words[words.length-1],prev=words[words.length-3];
+ let start=words.length-1;
+ const pair=prev&&words.length>3&&(prev+' '+last).length<=8;   // a longer tail would leave too little for the brand
+ if(!SIZE_WORD.test(last)){
+  // A short word after the size (810g 大缶) stays with it.
+  if(!(pair&&SIZE_WORD.test(prev)&&last.length<=3))return [text,''];
+  start-=2;
+ }else if(pair&&(SIZE_WORD.test(prev)||prev.length<=4))start-=2;
+ const tail=words.slice(start).join(''),head=words.slice(0,start).join('');
+ return head.trim()?[head,tail]:[text,''];
+}
+const api={stockLabel,inverseCounters,foodMonth,foodMonthLabel,foodMonthFor,sizeTail,VIEWS:['cards','list','row']};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 root.AtokorePolish=api;
 if(!doc)return;
@@ -271,13 +289,14 @@ function replenish(id){
 // 第24回: the top of the stock screen in one order — search, categories, the three views (one row), then 並び順 and
 // 複数選択 side by side. The bulk card's explanation moves into the selection bar, where it applies. Nothing is
 // removed: the same elements (ids, handlers) are only placed.
+// 第25回: each element is placed once and never moved again. Moving the view buttons on a later redraw (e.g. when the
+// category sub-filters appear under the categories) could land in the middle of a tap, and WebKit then drops the tap.
 function arrangeTop(page,toggle){
  const chips=doc.getElementById('catChips');
- if(chips&&toggle.previousElementSibling!==chips)chips.after(toggle);
+ if(chips&&!toggle.dataset.atkPlaced){chips.after(toggle);toggle.dataset.atkPlaced='1'}
  let tools=doc.getElementById('atkStockTools');
  if(!tools){tools=doc.createElement('div');tools.id='atkStockTools';tools.className='atk-stock-tools'}
- const anchor=doc.getElementById('atkCompactPlenty')&&doc.getElementById('atkCompactPlenty').previousElementSibling===toggle?doc.getElementById('atkCompactPlenty'):toggle;
- if(tools.previousElementSibling!==anchor)anchor.after(tools);
+ if(!tools.isConnected){const compact=doc.getElementById('atkCompactPlenty');(compact&&compact.previousElementSibling===toggle?compact:toggle).after(tools)}
  const sort=doc.getElementById('atkStockSort'),select=doc.getElementById('stockSelectToggle');
  if(sort&&sort.parentElement!==tools)tools.prepend(sort);
  if(select&&select.parentElement!==tools){
@@ -286,6 +305,20 @@ function arrangeTop(page,toggle){
   const note=card&&card.querySelector('.grow');
   if(note&&bar){note.classList.add('atk-bulk-note');bar.prepend(note)}
   if(card&&!card.querySelector('button,input,select'))card.hidden=true;
+ }
+}
+// Names are first written whole; only those that are then cut after two lines (on this phone, with its letters) are
+// split, so a name that fits is shown exactly as it is. All writes, then all reads, then the few splits: one layout.
+function rowName(el,text,row,cut){
+ el.classList.remove('atk-nm-split');el.textContent=text;
+ if(row&&sizeTail(text)[1])cut.push([el,text]);
+}
+function splitCut(cut){
+ const over=cut.filter(([el,text])=>el.isConnected&&el.textContent===text&&el.scrollHeight>el.clientHeight+1);
+ for(const [el,text] of over){
+  const [head,tail]=sizeTail(text),h=doc.createElement('span'),t=doc.createElement('span');
+  h.className='atk-nm-head';h.textContent=head;t.className='atk-nm-tail';t.textContent=tail;
+  el.classList.add('atk-nm-split');el.replaceChildren(h,t);
  }
 }
 function renderList(){
@@ -298,18 +331,20 @@ function renderList(){
  page.classList.toggle('atk-stock-list-mode',m==='list'||m==='row');
  page.classList.toggle('atk-stock-row-mode',m==='row');
  const data=snapshot().items;
- const rows=[...list.querySelectorAll('[data-stock-id]')];
+ const rows=[...list.querySelectorAll('[data-stock-id]')],cut=[];
  for(const row of rows){
   const item=data.find(x=>String(x.id)===row.dataset.stockId);if(!item)continue;
   const count=row.querySelector('.bf-stock-count');if(count)count.textContent=stockLabel(item);
   if(m==='cards')continue;
   const title=row.querySelector('.name'),meta=row.querySelector('.meta');
-  if(title){const food=root.AtokoreBabyFood?.isRecord(item);const d=food?root.AtokoreBabyFood.describe(item):null;title.textContent=d?.id?[d.maker,d.name,(root.AtokoreStockSort?.mode?.()||'category')==='category'?'':d.age,d.amount,d.format].filter(Boolean).join(' '):item.name;title.title=item.name}
+  if(title){const food=root.AtokoreBabyFood?.isRecord(item);const d=food?root.AtokoreBabyFood.describe(item):null;const text=d?.id?[d.maker,d.name,(root.AtokoreStockSort?.mode?.()||'category')==='category'?'':d.age,d.amount,d.format].filter(Boolean).join(' '):item.name;rowName(title,text,m==='row',cut);title.title=item.name}
   if(meta){meta.textContent=item.qtyBasis==='unopened'?'未開封の予備'+(item.inUse?'・使用中あり':''):'';meta.hidden=!meta.textContent}
   const expiry=row.querySelector('.expiryBadge'),type=item.expType;
   if(expiry&&type&&type!=='期限なし'&&!expiry.textContent.startsWith(type+'：'))expiry.textContent=type+'：'+expiry.textContent;
   const qty=row.querySelector('.qty b');if(qty)qty.textContent=item.qty+(item.unit||'個');
  }
+ // Measured after the whole redraw (the level chip is added after this), still on the same turn before painting.
+ if(cut.length)queueMicrotask(()=>splitCut(cut));
  // W2 item 8: category headings only for the category order; priority orders run across categories.
  for(const h of list.querySelectorAll('.atk-stock-category'))h.remove();
  if(m!=='cards'&&(root.AtokoreStockSort?.mode?.()||'category')==='category'){
