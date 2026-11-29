@@ -43,6 +43,14 @@ test('a pinch that starts on a photo shown for viewing still zooms (product phot
   for (const sel of ['#zz .atk-detail-photo', '#zz .atk-photo-preview', '#zz .receiptWhole img'])
     expect(await page.locator(sel).evaluate(e => getComputedStyle(e).touchAction), sel).not.toBe('pan-x pan-y');
   expect(await pinch(page, '#zz .receiptWhole summary'), 'the summary row is not a photo').toEqual([true, true, true]);
+  // The real place: a product photo at the top of the detail sheet, as product-photos-v30 puts it. No element from
+  // the photo up to the page says "pan only", so the browser itself still lets a pinch start there.
+  await page.locator('#stockList [data-stock-id="1"] .name').click();
+  await page.evaluate(() => { const head = document.querySelector('#sheet [data-atk-detail-id]'); const img = document.createElement('img'); img.className = 'atk-detail-photo'; img.id = 'zzReal'; img.alt = ''; head.prepend(img); });
+  expect(await pinch(page, '#zzReal')).toEqual([false, false, false]);
+  const chain = await page.evaluate(() => { const out = []; for (let e = document.getElementById('zzReal'); e; e = e.parentElement) out.push(getComputedStyle(e).touchAction); return out; });
+  expect(chain.length).toBeGreaterThan(3);
+  expect(chain.filter(v => /pan-x|pan-y|none/.test(v) && v !== 'manipulation')).toEqual([]);
 });
 
 test('表示設定 → 画面の拡大: two clear choices; allowing brings pinch and double-tap back; kept after reload; other settings kept', async ({ page }) => {
