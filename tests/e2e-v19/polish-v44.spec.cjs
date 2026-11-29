@@ -24,7 +24,10 @@ test('v44 review product opens draft editor, returns without saving stock, then 
  await page.fill('#atkEditForm [name="memo"]','白いもの');await page.getByRole('button',{name:'確認画面に反映する'}).click();
  expect(await stored(page)).toEqual(initial);await expect(page.locator('#qaTray')).toContainText('半袖肌着 90cm');
  await page.click('#qaCommit');let s=await stored(page);const added=s.items.find(x=>x.name==='半袖肌着 90cm');expect(added).toMatchObject({qty:2,qtyBasis:'unopened',inUse:true,memo:'白いもの'});
- await go(page,'stock');await page.click('[data-atk-view="list"]');await expect(page.locator(`[data-stock-id="${added.id}"]`)).toContainText('未開封の予備・使用中あり');
+ // 第25回: after the save tap, taps near the same spot are absorbed for 400 ms (quick-add absorbStrayTaps, a double-tap
+ // guard). On the 390x664 WebKit screen the view buttons now sit where the save button was, so wait out that window
+ // the way a person does before the next tap.
+ await go(page,'stock');await page.waitForTimeout(450);await page.click('[data-atk-view="list"]');await expect(page.locator(`[data-stock-id="${added.id}"]`)).toContainText('未開封の予備・使用中あり');
  expect(page.__errors).toEqual([]);
 });
 test('v44 home replenishment is explicit, adds once and excludes expiry-only stock',async({page})=>{

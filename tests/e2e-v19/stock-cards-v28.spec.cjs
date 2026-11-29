@@ -43,7 +43,9 @@ for(const [width,height] of [[320,568],[375,667],[390,844],[430,932]]){
    expect(facts.compact).toBe(true);expect(facts.countBelowImage).toBe(true);expect(facts.largeArt).toBe(true);
    for(const c of palette)expect(facts.colors.find(x=>x.id===c.id).bg).toBe(c.bg);
    expect(new Set(facts.colors.filter(x=>Number(x.id)<=109).map(x=>x.bg)).size).toBe(9); // the nine manufacturers (101-109)
-   for(const id of [101,103,107])await expect.poll(()=>row(page,id).locator('img').evaluate(i=>i.naturalWidth)).toBe(256);
+   // Card pictures load lazily; WebKit loads one only once it is near the screen (CI 第25回: row 103 sits ~600px below a
+   // 568px screen). Each card is brought on screen, as a person scrolling does, before its picture is checked.
+   for(const id of [101,103,107]){await row(page,id).scrollIntoViewIfNeeded();await expect.poll(()=>row(page,id).locator('img').evaluate(i=>i.naturalWidth)).toBe(256)}
    await row(page,101).scrollIntoViewIfNeeded();await shot(page,info,`${width}-v32-stock-cards`);
    await row(page,101).locator('.name').click();await expect(page.locator('#modal')).toHaveClass(/on/);
    expect(await stored(page)).toEqual(initial);await page.click('#sheet .close');

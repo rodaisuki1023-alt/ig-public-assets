@@ -29,7 +29,7 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git merge-base --is-ancestor 42e689bdbffcb2babb0efaf46f8100570448ae2c HEAD
           actual="$(git diff --name-only 42e689bdbffcb2babb0efaf46f8100570448ae2c HEAD | LC_ALL=C sort)"
-          expected="$(printf '%s\n' '.github/workflows/atokore-bundle-webkit-r25.yml' 'atokore-live-v125/home-v43.js' 'atokore-live-v125/index.html' 'atokore-live-v125/polish-v44.js' 'atokore-live-v125/service-worker.js' 'atokore-live-v125/stock-badges-v51.js' 'atokore-live-v125/stock-levels-v51.css' 'tests/atokore-add-clarity-v18.test.cjs' 'tests/atokore-baby-focus-v17.test.cjs' 'tests/atokore-distinct-icons.test.cjs' 'tests/atokore-edit-after-add.test.cjs' 'tests/atokore-quick-add.test.cjs' 'tests/atokore-routine-catalog-v20.test.cjs' 'tests/e2e-v19/speed-v51.spec.cjs' 'tests/e2e-v19/stock-views-v51.spec.cjs' 'tests/e2e-v19/zz-diag-r25.spec.cjs' | LC_ALL=C sort)"
+          expected="$(printf '%s\n' '.github/workflows/atokore-bundle-webkit-r25.yml' 'atokore-live-v125/home-v43.js' 'atokore-live-v125/index.html' 'atokore-live-v125/polish-v44.js' 'atokore-live-v125/service-worker.js' 'atokore-live-v125/stock-badges-v51.js' 'atokore-live-v125/stock-levels-v51.css' 'tests/atokore-add-clarity-v18.test.cjs' 'tests/atokore-baby-focus-v17.test.cjs' 'tests/atokore-distinct-icons.test.cjs' 'tests/atokore-edit-after-add.test.cjs' 'tests/atokore-quick-add.test.cjs' 'tests/atokore-routine-catalog-v20.test.cjs' 'tests/e2e-v19/polish-v44.spec.cjs' 'tests/e2e-v19/speed-v51.spec.cjs' 'tests/e2e-v19/stock-cards-v28.spec.cjs' 'tests/e2e-v19/stock-views-v51.spec.cjs' | LC_ALL=C sort)"
           test "$actual" = "$expected"
       - uses: actions/setup-node@v4
         with:
@@ -39,15 +39,6 @@ jobs:
           python-version: '3.12'
       - name: Install test tools (pinned versions)
         run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 acorn@8.18.0
-      - name: TEMPORARY diagnostics (第25回; removed in the next commit)
-        env:
-          E2E_BUNDLE: chunks
-          E2E_BUNDLE_CSS: '1'
-        run: |
-          export E2E_ACORN="$(node -p 'require.resolve("acorn")')"
-          npx --no-install playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit zz-diag-r25 --reporter=list || true
-          npx --no-install playwright test -c tests/e2e-v19/playwright.config.cjs --project=chromium zz-diag-r25 --reporter=list || true
-          exit 1
       - name: Bundled build WebKit ordinary regression and fallback
         env:
           E2E_BUNDLE: chunks
