@@ -1,0 +1,62 @@
+# 第25回: the same bundled-build WebKit acceptance, isolated to the stock-row UI Draft PR (based on #119's head).
+# PR path filters use the whole PR diff; later updates may rerun this job.
+name: Atokore bundle WebKit acceptance (r25 stock rows)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/atokore-bundle-webkit-r25.yml'
+permissions:
+  contents: read
+concurrency:
+  group: atokore-bundle-webkit-r25-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bundle-webkit:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'claude/atokore-v51-r25-stock-rows' && github.event.pull_request.base.ref == 'claude/atokore-v51-ux3-20261128'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
+      options: --shm-size=1gb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the files that differ (cumulative from the CI-green 42e689b; round 26 from 4885f15)
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git merge-base --is-ancestor 42e689bdbffcb2babb0efaf46f8100570448ae2c HEAD
+          git merge-base --is-ancestor 4885f15e9d308259f158b63b8245f5d1fd103f49 HEAD
+          actual="$(git diff --name-only 42e689bdbffcb2babb0efaf46f8100570448ae2c HEAD | LC_ALL=C sort)"
+          expected="$(printf '%s\n' '.github/workflows/atokore-bundle-webkit-r25.yml' 'atokore-live-v125/display.js' 'atokore-live-v125/home-v43.js' 'atokore-live-v125/index.html' 'atokore-live-v125/polish-v44.js' 'atokore-live-v125/service-worker.js' 'atokore-live-v125/stock-badges-v51.js' 'atokore-live-v125/stock-levels-v51.css' 'atokore-live-v125/zoom-guard-v51.js' 'tests/atokore-add-clarity-v18.test.cjs' 'tests/atokore-baby-focus-v17.test.cjs' 'tests/atokore-distinct-icons.test.cjs' 'tests/atokore-edit-after-add.test.cjs' 'tests/atokore-quick-add.test.cjs' 'tests/atokore-routine-catalog-v20.test.cjs' 'tests/e2e-v19/polish-v44.spec.cjs' 'tests/e2e-v19/speed-v51.spec.cjs' 'tests/e2e-v19/stock-cards-v28.spec.cjs' 'tests/e2e-v19/stock-views-v51.spec.cjs' 'tests/e2e-v19/zoom-guard-v51.spec.cjs' | LC_ALL=C sort)"
+          test "$actual" = "$expected"
+          # 第26回 (zoom guard) and the 第27回 WebKit wait in stock-views: only these files may differ from 4885f15.
+          actual26="$(git diff --name-only 4885f15e9d308259f158b63b8245f5d1fd103f49 HEAD | LC_ALL=C sort)"
+          expected26="$(printf '%s\n' '.github/workflows/atokore-bundle-webkit-r25.yml' 'atokore-live-v125/display.js' 'atokore-live-v125/index.html' 'atokore-live-v125/service-worker.js' 'atokore-live-v125/zoom-guard-v51.js' 'tests/atokore-add-clarity-v18.test.cjs' 'tests/atokore-baby-focus-v17.test.cjs' 'tests/atokore-distinct-icons.test.cjs' 'tests/atokore-edit-after-add.test.cjs' 'tests/atokore-quick-add.test.cjs' 'tests/atokore-routine-catalog-v20.test.cjs' 'tests/e2e-v19/stock-views-v51.spec.cjs' 'tests/e2e-v19/zoom-guard-v51.spec.cjs' | LC_ALL=C sort)"
+          test "$actual26" = "$expected26"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test tools (pinned versions)
+        run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 acorn@8.18.0
+      - name: Bundled build WebKit ordinary regression and fallback
+        env:
+          E2E_BUNDLE: chunks
+          E2E_BUNDLE_CSS: '1'
+        run: |
+          export E2E_ACORN="$(node -p 'require.resolve("acorn")')"
+          npx --no-install playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit household-google-v40 household-sync-v37
+          npx --no-install playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit --grep-invert 'household-(google-v40|sync-v37)\.spec\.cjs'
+      - name: Bundled build Chromium ordinary PWA acceptance
+        env:
+          E2E_BUNDLE: chunks
+          E2E_BUNDLE_CSS: '1'
+          E2E_SKIP_WEBKIT: '1'
+        run: |
+          export E2E_ACORN="$(node -p 'require.resolve("acorn")')"
+          npx --no-install playwright test -c tests/e2e-v19/playwright.config.cjs --project=chromium bundle-pwa-v51.spec.cjs

@@ -169,9 +169,12 @@ function render(){
  $('atkHomeHistoryRefresh').hidden=!(s.joined&&s.historyState==='error');
  const content=activityHTML(list.slice(0,3));if($('atkHomeActivity').innerHTML!==content)$('atkHomeActivity').innerHTML=content;
  $('atkHomeActivity').hidden=!list.length;
- const start=$('atkHomeShareStart');if(start){start.hidden=!!s.joined;start.disabled=!root.AtokoreHousehold?.open}
+ // 第24回: a build without family sharing (the limited trial, no household config) shows no share button that
+ // cannot be used; the line under it says sharing is off instead. Builds with sharing are unchanged.
+ const shareOff=!root.AtokoreHousehold?.open;
+ const start=$('atkHomeShareStart');if(start){start.hidden=!!s.joined||shareOff;start.disabled=shareOff}
  // Same summary as the share dialog (household-sync shareSummary); the chip next to this shows its headline.
- const sum=s.summary||{kind:'local',headline:'この端末だけで利用中'};
+ const sum=s.summary||{kind:'local',headline:shareOff?'この端末だけで利用中（家族共有はOFF）':'この端末だけで利用中'};
  const time=$('atkHomeLastSync');
  if(time){time.textContent=!s.joined?sum.headline:sum.kind==='shared'?(s.lastSync?'最終同期 '+relative(s.lastSync):''):sum.kind==='pending'?'未送信 '+sum.pending+'件':sum.kind==='unknown'?(s.lastSync?'最後に確認 '+relative(s.lastSync):'未確認'):'';time.hidden=!time.textContent}
  const sync=$('atkHomeSyncNow');if(sync){sync.hidden=!(s.joined&&(sum.kind==='pending'||sum.kind==='unknown'));sync.textContent=sum.kind==='unknown'?'再確認':'今すぐ同期'}

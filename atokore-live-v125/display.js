@@ -219,6 +219,19 @@
     const on=prefs[kind]===value?' on':'';
     return `<button class="displayChoice${on}" onclick="setAtokoreDisplay('${kind}','${value}')">${title}<small>${sub}</small></button>`;
   }
+  // v51 第26回: pinch / double-tap zoom while using the app (zoom-guard-v51.js). Off by default (owner request);
+  // a person can allow it again here. The phone's own accessibility zoom is not affected either way.
+  function zoomHtml(){
+    const Z=window.AtokoreZoomGuard;if(!Z)return '';
+    const on=Z.allowed();
+    const b=(allow,title,sub)=>`<button type="button" class="displayChoice${on===allow?' on':''}" aria-pressed="${on===allow}" onclick="setAtokoreZoom(${allow})">${title}<small>${sub}</small></button>`;
+    return `<div class="section">画面の拡大</div>
+      <p class="atk-zoom-note">指2本で広げる操作（ピンチ）やダブルタップで、画面が拡大しないようにします。文字を大きくしたいときは「文字サイズ」を使ってください。iPhone の「ズーム」など本体の機能はそのまま使えます。</p>
+      <div class="displaySettingsGrid" role="group" aria-label="画面の拡大">
+        ${b(false,'拡大しない','おすすめ')}
+        ${b(true,'拡大できる','ピンチで拡大')}
+      </div>`;
+  }
   function settingsHtml(){
     return `<button class="close" onclick="closeM()">閉じる</button><h2>⚙️ 表示設定</h2>
       <div class="displayNote">文字の大きさと、1画面に表示する情報量を別々に調整できます。この設定はこの端末だけに保存されます。</div>
@@ -236,6 +249,7 @@
         ${choice('density','standard','標準','バランス')}
         ${choice('density','roomy','ゆったり','押しやすい')}
       </div>
+      ${zoomHtml()}
       <div class="section">プレビュー（サンプル）</div>
       <div class="displayPreview">
         <div class="displayPreviewRow"><div><div class="name">牛乳</div><div class="meta">食料品・冷蔵庫・消費期限 8/31</div></div><div class="displayPreviewQty">2本</div></div>
