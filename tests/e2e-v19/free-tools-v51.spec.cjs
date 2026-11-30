@@ -201,8 +201,10 @@ test('packing list on a weekend: the day list and the week table show the coming
   await expect(page.locator('#outDate')).toHaveValue('2026-12-03');
 });
 
-test('outing checklist (第29回): age examples marked 例, own rows survive an age change and a reload, checks, copy; nothing sent', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('outing checklist (第29回): age examples marked 例, own rows survive an age change and a reload, checks, copy; nothing sent', async ({ page }) => {
+  // 第31回: WebKit has no clipboard permission to grant, so the copied text is recorded by a stand-in for
+  // navigator.clipboard.writeText (installed before the page loads) and checked the same way in every browser.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = String(t); } } }));
   await page.setViewportSize({ width: 393, height: 852 });
   await visit(page, OUTING);
   await expect(page.locator('#items li')).toHaveCount(1);
@@ -220,7 +222,8 @@ test('outing checklist (第29回): age examples marked 例, own rows survive an 
   await expect(page.getByRole('checkbox', { name: '日焼け止め' })).toBeChecked();
   await expect(page.getByRole('button', { name: '3歳〜' })).toHaveAttribute('aria-pressed', 'true');
   await page.click('#copy');
-  const text = await page.evaluate(() => navigator.clipboard.readText());
+  await expect(page.locator('#status')).toContainText('コピーしました');
+  const text = await page.evaluate(() => window.__copied);
   expect(text.split('\n')[0]).toBe('お出かけの持ち物（3歳〜）'); expect(text).toContain('☑ 日焼け止め');
   await page.getByRole('button', { name: '日焼け止めを削除' }).click();
   await expect(page.locator('#items')).not.toContainText('日焼け止め');
