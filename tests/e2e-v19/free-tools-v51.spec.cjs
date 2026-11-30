@@ -5,6 +5,7 @@ const { test, expect } = require('@playwright/test');
 const BASE = '/drafts/';
 const PACK = BASE + 'atokore-tools-v51/hoikuen-mochimono/', DIAPER = BASE + 'atokore-tools-v51/omutsu-nokori/';
 const OUTING = BASE + 'atokore-tools-v51/odekake-mochimono/';   // 第29回
+const MILK = BASE + 'atokore-tools-v51/milk-nokori/', SIBLINGS = BASE + 'atokore-tools-v51/kyoudai-junbi/';   // 第32回
 const VAL = BASE + 'atokore-validation-v51/';
 
 async function visit(page, url) {
@@ -26,9 +27,9 @@ const layout = page => page.evaluate(() => ({
 for (const width of [320, 393, 430]) {
   test(`free tools and mocks fit ${width}px with 44px targets`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    for (const url of [PACK, DIAPER, OUTING, VAL, VAL + 'junbi/', VAL + 'hoju/']) {
+    for (const url of [PACK, DIAPER, OUTING, MILK, SIBLINGS, VAL, VAL + 'junbi/', VAL + 'hoju/']) {
       await visit(page, url);
-      if (url.endsWith('junbi/') || url.endsWith('hoju/')) await page.getByRole('button', { name: '例で試す' }).click();
+      if (url === VAL + 'junbi/' || url === VAL + 'hoju/') await page.getByRole('button', { name: '例で試す' }).click();   // 第32回: exact (kyoudai-junbi/ also ends with junbi/)
       expect(await layout(page), url).toEqual({ overflow: 0, small: [] });
     }
   });
@@ -241,4 +242,59 @@ test('outing checklist: an unreadable save is never overwritten', async ({ page 
   await expect(page.locator('#status')).toContainText('読めない');
   await page.getByRole('button', { name: '1〜2歳' }).click();
   expect(await page.evaluate(() => localStorage.getItem('atokoreToolsOutingV1'))).toBe('{"v":9}');
+});
+test('diaper days (第31回): bags for a month from the same daily use and bag size; errors explained', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await visit(page, DIAPER);
+  await page.click('#goMonth'); await expect(page.locator('#outMonth')).toHaveClass(/error/);
+  await page.fill('#perDay', '6.5'); await page.fill('#perBag', '60'); await page.fill('#mDays', '31'); await page.click('#goMonth');
+  await expect(page.locator('#outMonth')).toHaveText('4袋（202枚・31日分）');
+  await page.fill('#mDays', '40'); await page.click('#goMonth'); await expect(page.locator('#outMonth')).toContainText('28〜31');
+  expect(await layout(page)).toEqual({ overflow: 0, small: [] });
+  expect(page.__errors).toEqual([]); expect(page.__foreign).toEqual([]);
+});
+
+test('milk (第32回): days left, order date and cans for a month from the family\'s own amounts; no amount is suggested; nothing sent', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = String(t); } } }));
+  await page.clock.setFixedTime(new Date('2026-11-20T10:00:00+09:00'));   // day shown without a leading zero (12月9日)
+  await visit(page, MILK);
+  await page.click('#go'); await expect(page.locator('#out')).toHaveClass(/error/);
+  await page.fill('#cans', '2'); await page.fill('#canGrams', '800'); await page.fill('#opened', '300'); await page.fill('#perFeed', '20'); await page.fill('#feeds', '5');
+  await page.click('#go');
+  await expect(page.locator('#out')).toContainText('あと約19日（12月9日ごろまで）'); await expect(page.locator('#out')).toContainText('30日分は3,000g＝約4缶');
+  await page.fill('#lead', '2'); await page.fill('#spare', '1'); await page.click('#go'); await expect(page.locator('#out')).toContainText('までに注文すると間に合う目安です');
+  await page.fill('#lead', '25'); await page.click('#go'); await expect(page.locator('#out')).toContainText('目安日を過ぎています');
+  await page.click('#copy'); expect(await page.evaluate(() => window.__copied)).toMatch(/^粉ミルク：手元1900g、あと約19日/);
+  expect(await layout(page)).toEqual({ overflow: 0, small: [] }); expect(page.__errors).toEqual([]); expect(page.__foreign).toEqual([]);
+});
+
+test('siblings (第32回): per-child and shared items, home count, short vs check, a third child, saved on the phone, copy', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = String(t); } } }));
+  await visit(page, SIBLINGS);
+  await expect(page.locator('#out')).toContainText('■ 家にある数を確認');
+  await expect(page.locator('#items .example')).toHaveCount(5);
+  await page.getByLabel('おむつ：家にある数').fill('3'); await page.getByLabel('おむつ：家にある数').press('Tab');
+  await expect(page.locator('#out')).toContainText('□ おむつ あと2（必要5・家に3）');
+  await page.fill('#kidName', '真ん中'); await page.click('#kidAdd');
+  await expect(page.locator('#kids b')).toHaveCount(3);
+  await page.getByRole('button', { name: 'おしりふき：共用（押すと一人ずつ）' }).click();
+  await expect(page.getByRole('button', { name: 'おしりふき：一人ずつ（押すと共用）' })).toBeVisible();
+  await page.fill('#newItem', '水筒'); await page.press('#newItem', 'Enter'); await expect(page.locator('#msg')).toContainText('水筒を追加しました');
+  await page.reload();
+  await expect(page.locator('#kids b')).toHaveCount(3); await expect(page.locator('#items')).toContainText('水筒');
+  await page.click('#copy'); expect(await page.evaluate(() => window.__copied)).toMatch(/^きょうだいの持ち物（上の子・下の子・真ん中）/);
+  await page.getByRole('button', { name: '上の子を外す' }).click();   // 3 -> 2: the two left cannot be removed (at least two)
+  await expect(page.getByRole('button', { name: '下の子を外す' })).toBeDisabled(); await expect(page.getByRole('button', { name: '真ん中を外す' })).toBeDisabled();
+  await expect(page.locator('#out')).toContainText('きょうだいの持ち物（下の子・真ん中）');
+  expect(await layout(page)).toEqual({ overflow: 0, small: [] }); expect(page.__errors).toEqual([]); expect(page.__foreign).toEqual([]);
+});
+
+test('siblings: an unreadable save is never overwritten', async ({ page }) => {
+  await visit(page, SIBLINGS);
+  await page.evaluate(() => localStorage.setItem('atokoreToolsSiblingsV1', '{"v":7}'));
+  await page.reload(); await expect(page.locator('#msg')).toContainText('読めない');
+  await page.fill('#newItem', '帽子'); await page.click('#addItem');
+  expect(await page.evaluate(() => localStorage.getItem('atokoreToolsSiblingsV1'))).toBe('{"v":7}');
 });

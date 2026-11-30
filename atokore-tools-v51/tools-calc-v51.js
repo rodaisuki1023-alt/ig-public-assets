@@ -50,7 +50,23 @@ function orderBy({days,today,leadDays,spareDays=0}){
  const margin=days-lead-spare,date=runOutDate(today,Math.max(0,margin));
  return {runOut:end,orderDate:date,margin,status:margin>0?'later':margin===0?'today':'late'};
 }
-const api=Object.freeze({daysLeft,monthly,milkDays,runOutDate,orderBy});
+/** 第32回 ミルクの補充時期: unopened cans + what is left in the opened can, against the visitor's own grams per feed and
+ * feeds per day (as printed on the tin / told by their doctor or midwife). Purchase planning only: it never suggests an
+ * amount to feed. Monthly cans are rounded up. */
+function milkPlan({canGrams,cans,openedGrams=0,perFeedGrams,feedsPerDay,monthDays=30}){
+ const g=n(canGrams,{min:1,max:5000}),c=n(cans===''||cans==null?0:cans,{max:50,int:true}),o=n(openedGrams===''||openedGrams==null?0:openedGrams,{max:5000});
+ const f=n(perFeedGrams,{min:1,max:300}),k=n(feedsPerDay,{min:1,max:20,int:true}),m=n(monthDays,{min:28,max:31,int:true});
+ if(g===null)return {error:'1缶の内容量（g）をパッケージの表示どおりに入力してください'};
+ if(c===null)return {error:'未開封の缶の数を0〜50の整数で入力してください'};
+ if(o===null||o>g)return {error:'開封済みの残り（g）は0から1缶の内容量までで入力してください'};
+ if(c===0&&o===0)return {error:'未開封の缶か、開封済みの残りを入力してください'};
+ if(f===null)return {error:'1回に使う粉の量（g）を入力してください'};
+ if(k===null)return {error:'1日の回数を1〜20で入力してください'};
+ if(m===null)return {error:'月の日数は28〜31で入力してください'};
+ const perDay=f*k,total=g*c+o;
+ return {total:Math.round(total*10)/10,perDay:Math.round(perDay*10)/10,days:Math.floor(total/perDay),monthGrams:Math.ceil(perDay*m),monthCans:Math.ceil(perDay*m/g),monthDays:m};
+}
+const api=Object.freeze({daysLeft,monthly,milkDays,milkPlan,runOutDate,orderBy});
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 root.AtokoreTools=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

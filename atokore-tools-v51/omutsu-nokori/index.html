@@ -8,7 +8,8 @@
 <meta name="robots" content="noindex,nofollow">
 <link rel="icon" href="data:,">
 <title>おむつはあと何日もつ？残り日数と注文の目安日を計算（無料）</title>
-<meta name="description" content="未開封の袋の数・1袋の枚数・開封済みの残り・1日に使う枚数から、おむつがあと何日もつか、いつまでに注文すれば間に合うかを計算します。ログイン不要・無料・送信なし。">
+<meta name="description" content="未開封の袋の数・1袋の枚数・開封済みの残り・1日に使う枚数から、おむつがあと何日もつか、いつまでに注文すれば間に合うか、1か月に何袋いるかを計算します。ログイン不要・無料・送信なし。">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"おむつの残り日数と注文の目安の計算","applicationCategory":"LifestyleApplication","operatingSystem":"Any","inLanguage":"ja","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"JPY"}}</script>
 <style>
 :root{--ink:#4A3029;--sub:#6B5249;--line:#E9DAD3;--card:#FFFDFB;--accent:#8A5747;--bg:#FAF6F3;--soft:#F3E8E2}
 *{box-sizing:border-box}
@@ -56,6 +57,15 @@ nav.more a{color:var(--accent);font-weight:700}
 <p class="note">1日の枚数は、月齢・体調・季節で変わります。数日分の実際の枚数から平均を出すと近くなります。この計算は、使う枚数の目安を示すものではありません。</p>
 </section>
 
+<section aria-labelledby="sMonth">
+<h2 id="sMonth">1か月に何袋いる？</h2>
+<p class="note" style="margin-top:0">上の「1日に使う枚数」と「1袋の枚数」を使います。月の日数を選んでください。</p>
+<label><span>月の日数</span><input id="mDays" type="number" inputmode="numeric" min="28" max="31" step="1" value="30"><span class="unit">日</span></label>
+<div class="row"><button type="button" id="goMonth">1か月分を計算</button></div>
+<div class="result" id="outMonth" role="status" aria-live="polite"></div>
+<p class="note">1か月の枚数 ＝ 1日に使う枚数 × 日数（切り上げ）。袋の数は、その枚数を1袋の枚数で割って切り上げます。まとめ買いの目安で、使う量の目安ではありません。</p>
+</section>
+
 <section aria-labelledby="sHow">
 <h2 id="sHow">計算のしかた</h2>
 <p class="formula">合計枚数 ＝ 未開封の袋 × 1袋の枚数 ＋ 開封済みの残り<br>残りの日数 ＝ 合計枚数 ÷ 1日に使う枚数（小数点以下は切り捨て）<br>注文の目安日 ＝ 今日 ＋ 残りの日数 − 届くまでの日数 − 余裕を持つ日数</p>
@@ -67,7 +77,7 @@ nav.more a{color:var(--accent);font-weight:700}
 <h2 id="sFaq">よくある質問</h2>
 <p><b>1日に使う枚数がわかりません。</b><br>3〜7日ほど、実際に使った枚数を数えて平均すると近くなります。</p>
 <p><b>入力した数字は送信されますか？</b><br>送信しません。計算は、この端末の中だけで行います。</p>
-<p><b>おしりふきや粉ミルクにも使えますか？</b><br>「袋」と「枚」を、パックと枚数、缶とグラムに読み替えれば、同じ計算で使えます。粉ミルクは<a href="../">缶の日数を計算するページ</a>もあります。</p>
+<p><b>おしりふきや粉ミルクにも使えますか？</b><br>「袋」と「枚」を、パックと枚数、缶とグラムに読み替えれば、同じ計算で使えます。粉ミルクは<a href="../milk-nokori/">補充時期と1か月の缶数を計算するページ</a>があります。</p>
 </section>
 
 <section class="cta" aria-labelledby="sApp">
@@ -76,7 +86,7 @@ nav.more a{color:var(--accent);font-weight:700}
 <p class="note">あとこれの基本機能は無料の予定です。</p>
 </section>
 
-<nav class="more" aria-label="関連する無料ツール"><p><a href="../hoikuen-mochimono/">保育園の持ち物リストを作って印刷する</a></p><p><a href="../odekake-mochimono/">赤ちゃんとのお出かけ持ち物チェックリスト</a></p></nav>
+<nav class="more" aria-label="関連する無料ツール"><p><a href="../hoikuen-mochimono/">保育園の持ち物リストを作って印刷する</a></p><p><a href="../odekake-mochimono/">赤ちゃんとのお出かけ持ち物チェックリスト</a></p><p><a href="../milk-nokori/">粉ミルクの補充時期と1か月の缶数を計算する</a></p><p><a href="../kyoudai-junbi/">きょうだいの持ち物の数をまとめる</a></p></nav>
 </main>
 <script src="../tools-calc-v51.js"></script>
 <script>
@@ -84,7 +94,7 @@ nav.more a{color:var(--accent);font-weight:700}
 'use strict';
 const T=window.AtokoreTools,$=id=>document.getElementById(id);
 const localDay=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-const md=s=>s.slice(5).replace('-','月').replace(/^0/,'')+'日';
+const md=s=>Number(s.slice(5,7))+'月'+Number(s.slice(8,10))+'日';   // 第32回: 12月8日, not 12月08日
 let last='';
 function line(text,cls){const s=document.createElement('span');if(cls)s.className=cls;s.textContent=text;return s}
 $('go').addEventListener('click',()=>{
@@ -100,6 +110,12 @@ $('go').addEventListener('click',()=>{
  if(o.error){out.append(line(o.error,'late'));return}
  const msg=o.status==='later'?md(o.orderDate)+'までに注文すると間に合う目安です。':o.status==='today'?'今日が注文の目安日です。':'目安日を過ぎています。届くまでの間に足りなくなるおそれがあります。';
  out.append(line(msg,o.status==='later'?'':'late'));last+='。'+msg;
+});
+$('goMonth').addEventListener('click',()=>{
+ const out=$('outMonth');out.replaceChildren();out.classList.remove('error');
+ const r=T.monthly({perDay:$('perDay').value,perBag:$('perBag').value,days:$('mDays').value});
+ if(r.error){out.classList.add('error');out.textContent=r.error;return}
+ out.append(line(r.bags+'袋（'+r.sheets+'枚・'+r.days+'日分）','big'));
 });
 $('copy').addEventListener('click',async()=>{
  const out=$('out');if(!last){out.classList.remove('error');out.textContent='先に「計算する」を押してください。';return}

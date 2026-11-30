@@ -9,8 +9,8 @@ test('the copy is indexable with canonical, og:url, the operator and a same-orig
   const out = tmp(), base = 'https://example.org/tools/';
   const r = build(base, out, '2026-12-01', opts);
   assert.deepEqual(r.problems, []);
-  assert.deepEqual(r.urls, [base + 'hoikuen-mochimono/', base + 'omutsu-nokori/', base + 'odekake-mochimono/']);   // 第29回: + the outing checklist
-  for (const p of ['hoikuen-mochimono', 'omutsu-nokori', 'odekake-mochimono']) {
+  assert.deepEqual(r.urls, ['hoikuen-mochimono/', 'omutsu-nokori/', 'odekake-mochimono/', 'milk-nokori/', 'kyoudai-junbi/'].map(p => base + p));   // 第29回 outing; 第32回 milk, siblings
+  for (const p of ['hoikuen-mochimono', 'omutsu-nokori', 'odekake-mochimono', 'milk-nokori', 'kyoudai-junbi']) {
     const html = fs.readFileSync(path.join(out, p, 'index.html'), 'utf8');
     assert.match(html, /<meta name="robots" content="index,follow">/);
     assert.match(html, new RegExp('<link rel="canonical" href="' + base + p + '/">'));
@@ -24,10 +24,10 @@ test('the copy is indexable with canonical, og:url, the operator and a same-orig
   }
   assert.match(fs.readFileSync(path.join(out, 'index.html'), 'utf8'), /noindex,nofollow/, 'the combined older draft stays a noindex hub');
   const sitemap = fs.readFileSync(path.join(out, 'sitemap.xml'), 'utf8');
-  assert.equal((sitemap.match(/<loc>/g) || []).length, 3);
+  assert.equal((sitemap.match(/<loc>/g) || []).length, 5);
   assert.match(sitemap, /<lastmod>2026-12-01<\/lastmod>/);
   assert.equal(fs.readFileSync(path.join(out, 'robots.txt'), 'utf8'), 'User-agent: *\nAllow: /\nSitemap: ' + base + 'sitemap.xml\n');
-  assert.ok(['tools-calc-v51.js', 'tools-list-v51.js', 'tools-outing-v51.js'].every(f => fs.existsSync(path.join(out, f))));
+  assert.ok(['tools-calc-v51.js', 'tools-list-v51.js', 'tools-outing-v51.js', 'tools-siblings-v51.js'].every(f => fs.existsSync(path.join(out, f))));
   assert.ok(!fs.existsSync(path.join(out, 'junbi')) && !fs.readdirSync(out).some(f => /validation/.test(f)), 'no validation mock is included');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'BUILD-LOCAL-ONLY.json'), 'utf8')).note, 'Local candidate; publication not authorized');
   assert.deepEqual(fs.readdirSync(path.dirname(out)), ['candidate'], 'no work folder is left next to it');
@@ -66,9 +66,12 @@ test('Cloudflare static assets: _headers with a per-page CSP hash, assets-only w
   assert.deepEqual(build(base, out, '2026-12-01', { ...opts, operator: 'あとこれ運営事務局' }).problems, []);
   const headers = fs.readFileSync(path.join(out, '_headers'), 'utf8');
   assert.match(headers, /^\/\*\n  X-Content-Type-Options: nosniff\n/);
-  for (const p of ['hoikuen-mochimono', 'omutsu-nokori', 'odekake-mochimono']) {
+  for (const p of ['hoikuen-mochimono', 'omutsu-nokori', 'odekake-mochimono', 'milk-nokori', 'kyoudai-junbi']) {
     const html = fs.readFileSync(path.join(out, p, 'index.html'), 'utf8');
     assert.match(html, /<p>運営：あとこれ運営事務局<\/p>/);
+    // 第32回: one valid JSON-LD block (WebApplication, free, Japanese); not an executed script, so the CSP does not list it.
+    const ld = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(m => JSON.parse(m[1]));
+    assert.equal(ld.length, 1, p); assert.equal(ld[0]['@type'], 'WebApplication'); assert.equal(ld[0].offers.price, '0'); assert.equal(ld[0].inLanguage, 'ja'); assert.equal(ld[0].isAccessibleForFree, true);
     const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => "'sha256-" + crypto.createHash('sha256').update(m[1]).digest('base64') + "'");
     assert.equal(inline.length, 1, p);
     const rule = headers.split('\n').findIndex(l => l === '/' + p + '/');

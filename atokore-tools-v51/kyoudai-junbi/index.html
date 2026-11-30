@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- DRAFT (v51 第32回): isolated prototype, not published. Remove noindex and set the canonical URL only
+     with the owner's approval at release. -->
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="data:,">
+<title>きょうだいの持ち物の数をまとめる｜複数児の準備チェック（無料）</title>
+<meta name="description" content="きょうだい（2〜4人）の保育園・お出かけの持ち物を、一人ずつの物と共用の物に分けて合計し、家にある数と比べて足りない物を出します。メモにコピー・印刷できます。ログイン不要・無料・送信なし。">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"きょうだいの持ち物の数をまとめる","applicationCategory":"LifestyleApplication","operatingSystem":"Any","inLanguage":"ja","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"JPY"}}</script>
+<style>
+:root{--ink:#4A3029;--sub:#6B5249;--line:#E9DAD3;--card:#FFFDFB;--accent:#8A5747;--bg:#FAF6F3;--soft:#F3E8E2}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;line-height:1.6}
+main{max-width:560px;margin:0 auto;padding:16px 16px 48px}
+h1{font-size:22px;line-height:1.4;margin:8px 0 4px}
+.lead{font-size:14px;color:var(--sub);margin:0 0 12px}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 14px 16px;margin:14px 0}
+h2{font-size:17px;margin:0 0 8px}
+label{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:15px}
+label span:first-child{flex:0 0 9.5em}
+input[type=number]{flex:1;min-width:0;min-height:44px;border:1px solid #D9C6BB;border-radius:10px;padding:8px 10px;font-size:16px;background:#fff;color:var(--ink)}
+.unit{color:var(--sub);font-size:13px;white-space:nowrap}
+button{min-height:44px;border:0;border-radius:12px;background:var(--accent);color:#fff;font:inherit;font-weight:800;padding:8px 14px}
+button.ghost{background:var(--soft);color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.result{margin:10px 0 0;padding:12px;border-radius:12px;background:#F7EEE9;min-height:1.6em}
+.result:empty{display:none}
+.result.error{background:#FDECEA;color:#B42318;font-weight:700}
+.result .big{font-size:20px;font-weight:800;display:block}
+.result .late{color:#B42318;font-weight:800}
+.note{font-size:12.5px;color:var(--sub);margin:8px 0 0}
+.formula{font-size:13px;background:#fff;border:1px dashed var(--line);border-radius:10px;padding:8px 10px}
+.cta{background:#FFF8F2}
+nav.more a{color:var(--accent);font-weight:700}
+@media(max-width:350px){label{flex-wrap:wrap}label span:first-child{flex-basis:100%}}
+.item{border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0;background:#fff}
+.item .head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.item .head b{flex:1;overflow-wrap:anywhere}
+.example{display:inline-block;font-size:11px;font-weight:800;color:#7a4b3a;background:#F7EEE9;border-radius:6px;padding:0 6px;margin-left:4px}
+.st{font-weight:800}.st.short{color:#B42318}.st.check{color:#7a4b3a}
+input[type=text]{flex:1 1 9em;min-width:0;min-height:44px;border:1px solid #D9C6BB;border-radius:10px;padding:8px 10px;font-size:16px;background:#fff;color:var(--ink)}
+button[aria-pressed="true"]{outline:2px solid var(--accent);outline-offset:-2px;background:#fff;color:var(--ink)}
+.status{margin:10px 0 0;padding:10px 12px;border-radius:12px;background:#F7EEE9;font-weight:700}
+.status:empty{display:none}.status.error{background:#FDECEA;color:#B42318}
+pre.result{white-space:pre-wrap;font:inherit}
+@media print{body{background:#fff}.no-print,nav,.cta,.lead{display:none!important}section{border:0;padding:0}}
+@media(max-width:350px){label{flex-wrap:wrap}label span:first-child{flex-basis:100%}}
+</style>
+</head>
+<body>
+<main>
+<h1>きょうだいの持ち物の数をまとめる</h1>
+<p class="lead">2〜4人のきょうだいの持ち物を、<b>一人ずつ要る物</b>と<b>みんなで共用する物</b>に分けて合計し、家にある数と比べて<b>足りない物</b>を出します。保育園の準備や、お出かけ・旅行の前に使えます。無料・ログイン不要で、入力はこの端末のブラウザにだけ保存し、送信しません。</p>
+
+<section class="no-print" aria-labelledby="sKids">
+<h2 id="sKids">1. 子ども</h2>
+<div id="kids"></div>
+<div class="row"><input type="text" id="kidName" maxlength="20" placeholder="呼び名（例：上の子）" aria-label="追加する子どもの呼び名"><button type="button" id="kidAdd">子どもを追加</button></div>
+<p class="note">2人から4人まで。呼び名だけで、名前を入れる必要はありません。</p>
+</section>
+
+<section class="no-print" aria-labelledby="sItems">
+<h2 id="sItems">2. 持ち物と、家にある数</h2>
+<div id="items"></div>
+<div class="row"><input type="text" id="newItem" maxlength="40" placeholder="追加する物（例：水筒）" aria-label="追加する持ち物"><button type="button" id="addItem">追加</button></div>
+<p class="note">「家にある数」が空欄の物は、足りるかどうか分からないので「確認」と表示します。<span class="example">例</span>の付いた物は一例です。園や行き先の案内に合わせて直してください。</p>
+</section>
+
+<section aria-labelledby="sOut">
+<h2 id="sOut">3. 結果</h2>
+<pre class="result" id="out" role="status" aria-live="polite"></pre>
+<div class="row no-print"><button type="button" class="ghost" id="copy">メモにコピー</button><button type="button" class="ghost" id="print">印刷</button><button type="button" class="ghost" id="reset">例に戻す</button></div>
+<p class="status" id="msg" role="status" aria-live="polite"></p>
+</section>
+
+<section class="no-print" aria-labelledby="sFaq">
+<h2 id="sFaq">よくある質問</h2>
+<p><b>「共用」と「一人ずつ」の違いは？</b><br>おむつや着替えのように、子どもごとに数が要る物は「一人ずつ」。おしりふきやビニール袋のように、まとめて持っていく物は「共用」にします。</p>
+<p><b>曜日ごとのリストを作りたい。</b><br><a href="../hoikuen-mochimono/">保育園の持ち物リスト</a>で、子どもごと・曜日ごとのリストを作って印刷できます。</p>
+<p><b>入力した内容は送信されますか？</b><br>送信しません。この端末のブラウザにだけ保存します。ブラウザのデータを消すと消えます。</p>
+</section>
+
+<section class="cta no-print" aria-labelledby="sApp">
+<h2 id="sApp">毎日の準備なら</h2>
+<p>アプリ「あとこれ」（公開準備中）では、子どもごとの持ち物と在庫を一緒に記録でき、足りない物を買い物リストに入れられます。</p>
+<p class="note">あとこれの基本機能は無料の予定です。</p>
+</section>
+
+<nav class="more no-print" aria-label="関連する無料ツール"><p><a href="../hoikuen-mochimono/">保育園の持ち物リストを作って印刷する</a></p><p><a href="../odekake-mochimono/">赤ちゃんとのお出かけ持ち物チェックリスト</a></p><p><a href="../omutsu-nokori/">おむつの残り日数と注文の目安を計算する</a></p><p><a href="../milk-nokori/">粉ミルクの補充時期と1か月の缶数を計算する</a></p></nav>
+</main>
+<script src="../tools-siblings-v51.js"></script>
+<script>
+(function(){
+'use strict';
+const K=window.AtokoreSiblings,$=id=>document.getElementById(id),KEY='atokoreToolsSiblingsV1';
+const uid=p=>p+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,7);
+function fresh(){
+ const a=uid('c'),b=uid('c'),per=(x,y)=>({[a]:x,[b]:y});
+ return {v:1,children:[{id:a,name:'上の子'},{id:b,name:'下の子'}],rows:[
+  {id:uid('r'),name:'おむつ',shared:false,per:per(0,5),have:null,ex:true},
+  {id:uid('r'),name:'着替え（上下）',shared:false,per:per(2,2),have:null,ex:true},
+  {id:uid('r'),name:'タオル',shared:false,per:per(1,1),have:null,ex:true},
+  {id:uid('r'),name:'おしりふき',shared:true,need:1,have:null,ex:true},
+  {id:uid('r'),name:'ビニール袋',shared:true,need:3,have:null,ex:true}]};
+}
+let s,locked=false;
+try{const raw=localStorage.getItem(KEY);s=raw===null?fresh():JSON.parse(raw);if(!K.valid(s))throw Error('invalid')}catch(_){s=fresh();locked=true}
+const say=(t,err)=>{$('msg').textContent=t;$('msg').classList.toggle('error',!!err)};
+function save(){if(locked)return;try{localStorage.setItem(KEY,JSON.stringify(s))}catch(_){say('この端末に保存できませんでした。',true)}}
+function btn(text,cls,on){const b=document.createElement('button');b.type='button';if(cls)b.className=cls;b.textContent=text;b.addEventListener('click',on);return b}
+function num(label,value,on,item){const l=document.createElement('label'),sp=document.createElement('span'),i=document.createElement('input'),u=document.createElement('span');
+ sp.textContent=label;i.setAttribute('aria-label',item+'：'+label);i.type='number';i.inputMode='numeric';i.min='0';i.max=String(K.MAX_QTY);i.step='1';i.value=value==null?'':String(value);u.className='unit';u.textContent='個';
+ i.addEventListener('change',()=>{const v=i.value.trim();const n=v===''?null:Number(v);if(n!==null&&!(Number.isInteger(n)&&n>=0&&n<=K.MAX_QTY)){say(label+'は0〜'+K.MAX_QTY+'の整数で入れてください。',true);i.value=value==null?'':String(value);return}on(n);save();paintOut()});
+ l.append(sp,i,u);return l}
+function paint(){
+ const kids=$('kids');kids.replaceChildren();
+ s.children.forEach((c,i)=>{const row=document.createElement('div');row.className='row';const nm=document.createElement('b');nm.textContent=c.name;nm.style.flex='1';
+  const del=btn('外す','ghost',()=>{if(s.children.length<=2)return say('2人以上で使います。',true);s.children.splice(i,1);s.rows.forEach(r=>{if(r.per)delete r.per[c.id]});save();paint()});
+  del.setAttribute('aria-label',c.name+'を外す');del.disabled=s.children.length<=2;row.append(nm,del);kids.append(row)});
+ $('kidAdd').disabled=s.children.length>=K.MAX_CHILDREN;
+ const box=$('items');box.replaceChildren();
+ s.rows.forEach((r,i)=>{
+  const it=document.createElement('div');it.className='item';const head=document.createElement('div');head.className='head';const nm=document.createElement('b');nm.textContent=r.name;
+  if(r.ex){const e=document.createElement('span');e.className='example';e.textContent='例';nm.append(e)}
+  const mode=btn(r.shared?'共用':'一人ずつ','ghost',()=>{if(r.shared){r.shared=false;r.per=Object.fromEntries(s.children.map(c=>[c.id,r.need]));delete r.need}else{r.shared=true;r.need=s.children.reduce((n,c)=>n+(r.per[c.id]??0),0);delete r.per}save();paint()});
+  mode.setAttribute('aria-label',r.name+'：'+(r.shared?'共用（押すと一人ずつ）':'一人ずつ（押すと共用）'));
+  const del=btn('削除','ghost',()=>{s.rows.splice(i,1);save();paint()});del.setAttribute('aria-label',r.name+'を削除');
+  head.append(nm,mode,del);it.append(head);
+  if(r.shared)it.append(num('必要な数（共用）',r.need,n=>{r.need=n??0},r.name));
+  else s.children.forEach(c=>it.append(num(c.name+'の分',r.per[c.id]??0,n=>{r.per[c.id]=n??0},r.name)));
+  it.append(num('家にある数',r.have,n=>{r.have=n},r.name));box.append(it);
+ });
+ paintOut();
+ if(locked)say('保存された内容を読めないため、この画面での変更は保存しません。',true);
+}
+function paintOut(){$('out').textContent=K.toText(s)||'持ち物を追加してください。'}
+$('kidAdd').addEventListener('click',()=>{const v=$('kidName').value.trim().slice(0,20);if(!v)return say('呼び名を入れてください。',true);if(s.children.length>=K.MAX_CHILDREN)return;
+ if(s.children.some(c=>c.name===v))return say('同じ呼び名がもうあります。',true);const id=uid('c');s.children.push({id,name:v});s.rows.forEach(r=>{if(r.per)r.per[id]=0});$('kidName').value='';save();paint();say(v+'を追加しました。')});
+$('addItem').addEventListener('click',()=>{const v=$('newItem').value.trim().slice(0,K.MAX_NAME);if(!v)return say('追加する物を入れてください。',true);
+ if(s.rows.some(r=>r.name===v))return say('「'+v+'」はもうあります。',true);if(s.rows.length>=K.MAX_ROWS)return say(K.MAX_ROWS+'件までです。',true);
+ s.rows.push({id:uid('r'),name:v,shared:false,per:Object.fromEntries(s.children.map(c=>[c.id,1])),have:null,ex:false});$('newItem').value='';save();paint();say(v+'を追加しました。')});
+$('newItem').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('addItem').click()}});
+$('copy').addEventListener('click',async()=>{const t=K.toText(s);if(!t)return say('先に持ち物を入れてください。',true);
+ try{await navigator.clipboard.writeText(t);say('コピーしました。メモやメッセージに貼り付けられます。')}catch(_){say('コピーできませんでした。結果を長押しして選んでください。',true)}});
+$('print').addEventListener('click',()=>window.print());
+$('reset').addEventListener('click',()=>{if($('reset').dataset.ask!=='1'){$('reset').dataset.ask='1';$('reset').textContent='もう一度押すと例に戻します';return}
+ delete $('reset').dataset.ask;$('reset').textContent='例に戻す';if(locked)return say('保存された内容を読めないため、例に戻せません。',true);s=fresh();save();paint();say('例に戻しました。')});
+paint();
+})();
+</script>
+</body>
+</html>
