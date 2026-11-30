@@ -110,3 +110,25 @@ test('第30回: an unknown price answer makes the record invalid (kept in the de
   const r = summarizeRoster(roster(2), [{ id: 'H001', text: bad }]);
   assert.equal(r.valid, 0); assert.equal(r.invalid, 1); assert.equal(r.households, 2); assert.match(r.errors[0].error, /invalid final answers/);
 });
+
+
+test('第31回: early final answers are not counted; day 14 is eligible; early withdrawal stays in the denominator', () => {
+  const final={keep:'両方',prices:P('使う','使う','使う')};
+  const records=[
+    V.recordText({start,days:{},final}, V.addDays(start,9)),
+    V.recordText({start,days:{},stop:{date:V.addDays(start,9)},final}, V.addDays(start,15)),
+    V.recordText({start,days:{},final}, V.addDays(start,14))
+  ].map((text,i)=>({id:'H00'+(i+1),text}));
+  const r=summarizeRoster(roster(10),records);
+  assert.equal(r.households,10); assert.equal(r.valid,3); assert.equal(r.earlyFinalExcluded,2);
+  assert.equal(r.finalAnswered,1); assert.equal(r.payment.either,1); assert.equal(r.criteria.value.count,1);
+  assert.equal(r.stopped,1); assert.equal(r.decision.status,'hold');
+});
+
+test('第31回: exactly 70% final response, 50% continuation and value, 30% payment passes the approved boundaries',()=>{
+ const texts=Array.from({length:7},(_,i)=>household({week2Junbi:i<5?4:0,keep:i<5?'両方':'なし',prices:i<3?P('使う','分からない','使わない'):P('分からない','分からない','分からない')}));
+ const rows=texts.map((text,i)=>({id:'H00'+(i+1),text:text.replace('理由=-','理由=synthetic-'+i)}));
+ const r=summarizeRoster(roster(10),rows);
+ assert.equal(r.finalAnswered,7); assert.equal(r.criteria.continuation.percent,50); assert.equal(r.criteria.value.percent,50); assert.equal(r.criteria.payment.percent,30);
+ assert.equal(r.decision.status,'met'); assert.equal(summarizeRoster(roster(10),rows.slice(0,6)).decision.status,'hold');
+});

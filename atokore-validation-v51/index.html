@@ -46,7 +46,7 @@
 <p class="status" id="dayMsg" role="status" aria-live="polite"></p>
 </section>
 
-<section aria-labelledby="sFinal" id="finalSection">
+<section aria-labelledby="sFinal" id="finalSection" hidden>
 <h2 id="sFinal">最後の質問（14日目）</h2>
 <fieldset><legend>これからも使いたいものは</legend><label><input type="radio" name="keep" value="準備">明日の保育園準備</label><label><input type="radio" name="keep" value="補充">補充のお知らせ</label><label><input type="radio" name="keep" value="両方">両方</label><label><input type="radio" name="keep" value="なし">どちらも要らない</label></fieldset>
 <p class="note" id="priceText">「明日の保育園準備」と「補充のお知らせ」を、家族で使える有料機能にする場合の考えを教えてください。在庫・買い物リスト・手入力からの補充の見積もり・基本の持ち物リスト・2人の家族共有は無料のままの予定です。金額はどれも税込の想定です。今は販売していません。お答えで購入が決まることはありません。</p>
@@ -85,6 +85,7 @@ function paint(){
  const rec=S.get(),s=V.summarize(rec,S.today());
  $('preSection').hidden=s.started;
  const canRecord=s.started&&s.phase==='trial'&&!s.stopped;
+ $('finalSection').hidden=!(s.started&&s.dayNumber>=14&&(!s.stopped||s.stopped.day>=14));
  $('todaySection').hidden=!canRecord;$('stopRow').hidden=!s.started||!!s.stopped||s.phase==='over';
  $('dayInfo').textContent=!s.started?'まだ始めていません。はじめの質問に答えて「検証を始める」を押してください。'
   :s.stopped?s.stopped.day+'日目に途中でやめました。ご協力ありがとうございました。記録はコピーして送れます。'
@@ -109,6 +110,8 @@ $('saveDay').addEventListener('click',()=>{
  const ok=S.save();say('dayMsg',ok?'保存しました。':'保存できませんでした。',!ok);paint();
 });
 $('saveFinal').addEventListener('click',()=>{
+ const status=V.summarize(S.get(),S.today());
+ if(!status.started||status.dayNumber<14||(status.stopped&&status.stopped.day<14))return say('finalMsg','最後の質問は14日目から回答できます。',true);
  if(!pick('keep')||!pick('p330')||!pick('y3300')||!pick('p398'))return say('finalMsg','4つの質問すべてに答えてください（分からない、でもかまいません）。',true);
  // 第30回: an answer saved with the earlier single price question is replaced by the three answers.
  S.get().final={keep:pick('keep'),prices:{m330:pick('p330'),y3300:pick('y3300'),m398:pick('p398')},why:$('why').value.trim().slice(0,200),date:S.today()};

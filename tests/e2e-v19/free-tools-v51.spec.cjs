@@ -167,6 +167,9 @@ test('14-day record: explicit start on day 0, days 1-14 with no carried-over ans
   await expect(page.locator('#preview')).toContainText('事前:今の準備=紙 / 準備の分=15 / 直近2週の忘れ物=1〜2回 / 直近2週の買い忘れ=0回');
   await expect(page.locator('#preview')).toContainText('1〜7日目（いつもどおり）: 経過7日中 回答1日・未回答6日・登園なし0日');
   await expect(page.locator('#preview')).toContainText('8〜14日目（模擬画面）: 経過2日中 回答1日・未回答1日・登園なし1日 / 準備画面を使った日0日（0回） / 補充画面を使った日1日（1回）');
+  await expect(page.locator('#finalSection')).toBeHidden();
+  await page.clock.setFixedTime(new Date('2026-12-15T21:00:00+09:00')); await page.reload();
+  await expect(page.locator('#finalSection')).toBeVisible();
   await page.click('#saveFinal'); await expect(page.locator('#finalMsg')).toContainText('4つの質問');
   // 第30回: three separate price questions; all must be answered (分からない is an answer) and each is kept apart.
   await page.getByLabel('補充のお知らせ').check(); await expect(page.locator('#priceText')).toContainText('税込の想定');
@@ -178,8 +181,8 @@ test('14-day record: explicit start on day 0, days 1-14 with no carried-over ans
   await page.reload(); await expect(page.locator('input[name=y3300][value="分からない"]')).toBeChecked();
   await page.selectOption('#stopReason', '忙しい');
   await page.click('#stop'); await expect(page.locator('#outMsg')).toContainText('もう一度押して');
-  await page.click('#stop'); await expect(page.locator('#dayInfo')).toContainText('9日目に途中でやめました');
-  await expect(page.locator('#todaySection')).toBeHidden(); await expect(page.locator('#preview')).toContainText('途中でやめた:9日目（忙しい）');
+  await page.click('#stop'); await expect(page.locator('#dayInfo')).toContainText('14日目に途中でやめました');
+  await expect(page.locator('#todaySection')).toBeHidden(); await expect(page.locator('#preview')).toContainText('途中でやめた:14日目（忙しい）');
   await page.click('#erase'); await expect(page.locator('#outMsg')).toContainText('もう一度押して');
   expect(await page.evaluate(() => localStorage.getItem('atokoreValidationV2'))).not.toBeNull();
   await page.click('#erase'); await expect(page.locator('#outMsg')).toHaveText('消しました。');
