@@ -26,7 +26,7 @@ function parse(text) {
   const r = { started: false, stopped: null, weeks: {}, final: {}, pre: {}, days: [], today: null };
   for (const l of String(text).split(/\r?\n/)) {
     let m;
-    if ((m = l.match(/^開始日（0日目）:(\d{4}-\d{2}-\d{2}) .*今日:(\S+)/))) { r.started = true; r.start = m[1]; r.today = m[2]; }
+    if ((m = l.match(/^開始日（0日目）:(\d{4}-\d{2}-\d{2}) .*今日:(\S+)(?: \/ 出力日:(\d{4}-\d{2}-\d{2}))?$/))) { r.started = true; r.start = m[1]; r.today = m[2]; r.exported = m[3] || null; }
     else if ((m = l.match(/^事前:今の準備=(.*?) \/ 準備の分=(.*?) \/ 直近2週の忘れ物=(.*?) \/ 直近2週の買い忘れ=(.*)$/))) r.pre = { how: m[1], minutes: num(m[2]), forgot: m[3], missed: m[4] };
     else if ((m = l.match(/^(\d+)日目 (\S+) \/ 準備画面:(\d+)回 \/ 補充画面:(\d+)回 \/ 買い物候補へ:(\d+)件 \/ 忘れ物:(\S+) \/ 買い忘れ:(\S+) \/ 準備の分:(\S*) \/ 役立ち:(\S+)$/))) {
       r.days.push({ n: +m[1], date: m[2], junbi: +m[3], hoju: +m[4], added: +m[5], forgot: m[6], missed: m[7], minutes: m[8] === '' ? null : num(m[8]), useful: m[9] });
@@ -35,7 +35,8 @@ function parse(text) {
       r.weeks[m[1] === '1〜7日目' ? 1 : 2] = { days: +m[2], answered: +m[3], unanswered: +m[4], noSchool: +m[5], junbiDays: +m[6], junbiOpens: +m[7], hojuDays: +m[8], hojuOpens: +m[9], forgotDays: +m[10], missedDays: +m[11], minutesMedian: num(m[12]), minutesDays: +m[13] };
     }
     else if ((m = l.match(/^途中でやめた:(\d+)日目(?:（(.*)）)?/))) r.stopped = { day: +m[1], reason: m[2] || null };
-    else if ((m = l.match(/^最終:続けたい機能=(.*?) \/ 月330円=(.*?) \/ 年3300円=(.*?) \/ 月398円=(.*?) \/ 理由=(.*)$/))) r.final = { keep: m[1], prices: { m330: m[2], y3300: m[3], m398: m[4] }, why: m[5] };
+    // 第32回: 回答日 (the day the final answer was saved). A line without it (第30〜31回 format) has answeredOn null.
+    else if ((m = l.match(/^最終:続けたい機能=(.*?) \/ 月330円=(.*?) \/ 年3300円=(.*?) \/ 月398円=(.*?)(?: \/ 回答日=(\d{4}-\d{2}-\d{2}|未回答))? \/ 理由=(.*)$/))) r.final = { keep: m[1], prices: { m330: m[2], y3300: m[3], m398: m[4] }, answeredOn: m[5] && m[5] !== '未回答' ? m[5] : null, why: m[6] };
     else if ((m = l.match(/^最終:続けたい機能=(.*?) \/ 価格への回答=(.*?) \/ 理由=(.*)$/))) r.final = { keep: m[1], legacyPrice: m[2], why: m[3] };
   }
   return r;

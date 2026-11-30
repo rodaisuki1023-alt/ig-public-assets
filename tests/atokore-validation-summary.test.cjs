@@ -6,7 +6,7 @@ const { parse } = require('../scripts/atokore/validation-summary.cjs');
 const { summarizeRoster } = require('../scripts/atokore/validation-roster-summary.cjs');
 
 const start = '2026-12-01';
-function household({ week2Junbi = 0, week2Hoju = 0, hojuFrom = 1, forgot1 = 0, keep, price, prices, stopAt, unanswered2 = 0 }) {
+function household({ week2Junbi = 0, week2Hoju = 0, hojuFrom = 1, forgot1 = 0, keep, price, prices, stopAt, unanswered2 = 0, answeredOn = V.addDays(start, 14) }) {
   const days = {};
   for (let i = 1; i <= 14; i++) {
     const d = { forgot: 'なし', missed: 'なし', minutes: i <= 7 ? 10 : 6, useful: '少し' };
@@ -16,7 +16,7 @@ function household({ week2Junbi = 0, week2Hoju = 0, hojuFrom = 1, forgot1 = 0, k
     days[V.addDays(start, i)] = i >= 15 - unanswered2 ? {} : d;
   }
   return V.recordText({ v: 2, start, pre: { how: '紙', forgot: '1〜2回', missed: '0回', minutes: 15 }, stop: stopAt ? { date: V.addDays(start, stopAt), reason: '忙しい' } : null, days,
-    final: keep ? (prices ? { keep, prices, why: '-' } : { keep, price, why: '-' }) : null }, '2026-12-20');
+    final: keep ? (prices ? { keep, prices, why: '-', date: answeredOn } : { keep, price, why: '-' }) : null }, '2026-12-20');   // 第32回: the saved date (day 14 by default)
 }
 
 test('parser: a record text is read back exactly, day lines included', () => {
@@ -27,8 +27,8 @@ test('parser: a record text is read back exactly, day lines included', () => {
   assert.deepEqual([r.weeks[1].forgotDays, r.weeks[2].junbiDays, r.weeks[2].hojuDays], [2, 5, 2]);
   assert.deepEqual(r.final, { keep: '両方', legacyPrice: '月298円なら使う', why: '-' }, 'the earlier single question is read as a legacy answer');
   const n = parse(household({ keep: '準備', prices: { m330: '使う', y3300: '分からない', m398: '使わない' } }));
-  assert.deepEqual(n.final, { keep: '準備', prices: { m330: '使う', y3300: '分からない', m398: '使わない' }, why: '-' });
-  assert.deepEqual(parse(household({})).final, { keep: '未回答', prices: { m330: '未回答', y3300: '未回答', m398: '未回答' }, why: '-' }, 'no answer yet: the new line');
+  assert.deepEqual(n.final, { keep: '準備', prices: { m330: '使う', y3300: '分からない', m398: '使わない' }, answeredOn: '2026-12-15', why: '-' });
+  assert.deepEqual(parse(household({})).final, { keep: '未回答', prices: { m330: '未回答', y3300: '未回答', m398: '未回答' }, answeredOn: null, why: '-' }, 'no answer yet: the new line');
   assert.deepEqual(parse(household({ stopAt: 4 })).stopped, { day: 4, reason: '忙しい' });
   assert.equal(parse('関係のない文章').started, false);
 });
@@ -47,7 +47,8 @@ test('roster totals keep the 第20回 additions; 第30回: earlier single-questi
   assert.deepEqual(r.legacyPrice, { households: 3, answers: { 月298円なら使う: 1, 年3980円なら使う: 1, 無料なら使う: 1 } });
   assert.deepEqual(r.prices.m330, { 使う: 0, 使わない: 0, 分からない: 0, 旧形式で回答: 3, '未回答・未提出': 2 });
   assert.equal(r.decision.status, 'hold');
-  assert.deepEqual(r.keep, { 準備: 0, 補充: 1, 両方: 1, なし: 1, '未回答・未提出': 2 });
+  assert.deepEqual(r.keep, { 準備: 0, 補充: 0, 両方: 0, なし: 0, '未回答・未提出': 5 }, '第32回: answers without a saved date are not counted');
+  assert.equal(r.finalUndated, 3);
   assert.deepEqual(r.answering.week1, { answeredDays: 21, days: 21, percent: 100 });
   assert.deepEqual(r.answering.week2, { answeredDays: 19, days: 21, percent: 90.5 });
   assert.deepEqual([r.featureUse.prep4days, r.featureUse.refill4days, r.featureUse.either4DistinctDays], [1, 0, 2]);
@@ -113,11 +114,11 @@ test('第30回: an unknown price answer makes the record invalid (kept in the de
 
 
 test('第31回: early final answers are not counted; day 14 is eligible; early withdrawal stays in the denominator', () => {
-  const final={keep:'両方',prices:P('使う','使う','使う')};
+  const final=d=>({keep:'両方',prices:P('使う','使う','使う'),date:V.addDays(start,d)});
   const records=[
-    V.recordText({start,days:{},final}, V.addDays(start,9)),
-    V.recordText({start,days:{},stop:{date:V.addDays(start,9)},final}, V.addDays(start,15)),
-    V.recordText({start,days:{},final}, V.addDays(start,14))
+    V.recordText({start,days:{},final:final(9)}, V.addDays(start,9)),
+    V.recordText({start,days:{},stop:{date:V.addDays(start,9)},final:final(15)}, V.addDays(start,15)),
+    V.recordText({start,days:{},final:final(14)}, V.addDays(start,14))
   ].map((text,i)=>({id:'H00'+(i+1),text}));
   const r=summarizeRoster(roster(10),records);
   assert.equal(r.households,10); assert.equal(r.valid,3); assert.equal(r.earlyFinalExcluded,2);
@@ -131,4 +132,36 @@ test('第31回: exactly 70% final response, 50% continuation and value, 30% paym
  const r=summarizeRoster(roster(10),rows);
  assert.equal(r.finalAnswered,7); assert.equal(r.criteria.continuation.percent,50); assert.equal(r.criteria.value.percent,50); assert.equal(r.criteria.payment.percent,30);
  assert.equal(r.decision.status,'met'); assert.equal(summarizeRoster(roster(10),rows.slice(0,6)).decision.status,'hold');
+});
+
+// 第32回: the final answer counts only if it was SAVED on day 14 or later and not after the export date. An early answer
+// does not become valid by exporting again later; an undated (第30〜31回) answer and contradictory dates are counted apart.
+test('第32回: saved date — an answer saved on day 13 stays early even when exported on day 20; day 14 counts; undated and clock-changed answers are apart', () => {
+  const at = (answeredDay, exportDay, extra = {}) => V.recordText({ start, days: {}, final: { keep: '両方', prices: P('使う', '使わない', '使わない'), date: answeredDay == null ? undefined : V.addDays(start, answeredDay) }, ...extra }, V.addDays(start, exportDay));
+  const rows = [
+    at(13, 20),                                                                  // saved early, re-exported later: still early
+    at(14, 14),                                                                  // saved on day 14: counts
+    at(16, 20),                                                                  // saved after the period: counts
+    at(null, 20),                                                                // no saved date
+    at(14, 20).replace(' / 回答日=' + V.addDays(start, 14), ''),                   // 第30〜31回 line without 回答日
+    at(21, 20),                                                                  // saved "after" the export: clock changed
+    at(14, 20, { stop: { date: V.addDays(start, 10) } }),                         // stopped on day 10: early, whatever the date
+  ].map((text, i) => ({ id: 'H00' + (i + 1), text: text.replace('理由=-', '理由=' + i) }));
+  const r = summarizeRoster(roster(10), rows);
+  assert.equal(r.valid, 7); assert.equal(r.households, 10);
+  assert.equal(r.finalAnswered, 2);
+  assert.equal(r.payment.either, 2);
+  assert.deepEqual([r.earlyFinalExcluded, r.finalUndated, r.finalDateConflict], [2, 2, 1]);
+  assert.equal(r.decision.status, 'hold');
+  assert.match(at(14, 20), /今日:期間終了 \/ 出力日:2026-12-21$/m);
+  assert.match(at(14, 20), /回答日=2026-12-15 \/ 理由=-/);
+});
+
+test('第32回: an export date that does not match the day shown is refused (edited text or changed clock); the household stays in the denominator', () => {
+  const good = V.recordText({ start, days: {}, final: null }, V.addDays(start, 9));
+  const edited = good.replace('出力日:' + V.addDays(start, 9), '出力日:' + V.addDays(start, 12));
+  const r = summarizeRoster(roster(2), [{ id: 'H001', text: edited }, { id: 'H002', text: good.replace('理由=-', '理由=x') }]);
+  assert.equal(r.invalid, 1); assert.match(r.errors[0].error, /export date/); assert.equal(r.households, 2); assert.equal(r.valid, 1);
+  const before = V.recordText({ start, days: {}, final: null }, V.addDays(start, 20)).replace('出力日:' + V.addDays(start, 20), '出力日:' + V.addDays(start, 13));
+  assert.equal(summarizeRoster(roster(1), [{ id: 'H001', text: before }]).invalid, 1, '期間終了 shown with an export date inside the period');
 });

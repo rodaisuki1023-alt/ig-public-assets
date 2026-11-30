@@ -19,6 +19,8 @@ function readExport(text, start) {
   const h = ls.find(l=>l.startsWith('開始日（0日目）:'));
   if (!h.includes('期間:1〜14日目（'+V.addDays(start,1)+'〜'+V.addDays(start,14)+'）')) throw Error('invalid period');
   const end = r.today === '期間終了' ? 15 : Number((r.today.match(/^(\d+)日目$/)||[])[1]);
+  // 第32回: when the export date is written, it must agree with the day shown (a changed clock or an edited text is refused).
+  if (r.exported && (r.exported < start || (r.today === '期間終了' ? V.addDays(start,14) >= r.exported : V.addDays(start,end) !== r.exported))) throw Error('export date does not match the day');
   if (!count(end) || end>15 || (r.stopped && (!count(r.stopped.day)||r.stopped.day>Math.min(end,14)))) throw Error('invalid day or stop');
   const f=r.final;
   if (!KEEP.includes(f.keep)||(f.prices?!PRICE_KEYS.every(k=>[...ANSWERS,'未回答'].includes(f.prices[k])):![...LEGACY_PRICE,'未回答'].includes(f.legacyPrice))) throw Error('invalid final answers');
@@ -42,10 +44,21 @@ function readExport(text, start) {
   const stats=w=>({days:w.length,answeredDays:w.filter(d=>d.forgot!==null||d.missed!==null||d.minutes!==null||d.useful!==null).length,schoolAnswered:w.filter(d=>['あり','なし'].includes(d.forgot)).length, schoolForgot:w.filter(d=>d.forgot==='あり').length, missedAnswered:w.filter(d=>['あり','なし'].includes(d.missed)).length, missed:w.filter(d=>d.missed==='あり').length, anyUseDays:w.filter(d=>d.junbi>0||d.hoju>0).length, prepUseDays:w.filter(d=>d.junbi>0).length, refillUseDays:w.filter(d=>d.hoju>0).length,bothUseDays:w.filter(d=>d.junbi>0&&d.hoju>0).length, minutes:w.filter(d=>Number.isFinite(d.minutes)&&d.forgot!=='登園なし').map(d=>d.minutes)});
   // An export made before day 14, or after a stop before day 14, is not a completed final survey.
   // Keep its ordinary daily record and start denominator, but separate its premature answers.
-  const eligible=end>=14&&(!r.stopped||r.stopped.day>=14);
-  const earlyFinal=!eligible&&(f.keep!=='未回答'||(f.prices?PRICE_KEYS.some(k=>ANSWERS.includes(f.prices[k])):LEGACY_PRICE.includes(f.legacyPrice)));
+  // 第32回: the answer itself must have been SAVED on day 14 or later and not after the export date (回答日 / 出力日);
+  // otherwise an early answer would become valid just by exporting again later. Without both dates the answer is
+  // counted apart as undated (第30〜31回 format); dates that contradict each other (e.g. a changed phone clock) too.
+  const hasAnswer=f.keep!=='未回答'||(f.prices?PRICE_KEYS.some(k=>ANSWERS.includes(f.prices[k])):LEGACY_PRICE.includes(f.legacyPrice));
+  const periodOk=end>=14&&(!r.stopped||r.stopped.day>=14);
+  const dated=!!f.prices&&V.isDay(f.answeredOn)&&V.isDay(r.exported);
+  const answeredDay=dated?Math.round((Date.parse(f.answeredOn+'T00:00:00Z')-Date.parse(start+'T00:00:00Z'))/86400000):null;
+  const dateOk=dated&&answeredDay>=14&&f.answeredOn<=r.exported;
+  const eligible=periodOk&&dateOk;
+  const finalIssue=!hasAnswer||eligible?null:!periodOk?'early':!dated?'undated':answeredDay<14?'early':'date_conflict';
   const final=eligible?f:{keep:'未回答',prices:Object.fromEntries(PRICE_KEYS.map(k=>[k,'未回答']))};
-  return { stopped:!!r.stopped, final, earlyFinal, w1:stats(w1),w2:stats(w2) };
+  // An answer to the earlier single price question is listed for reference only (it has no saved date, so it is never
+  // counted in any indicator); the household stays in the denominator.
+  const legacyPrice=!f.prices&&LEGACY_PRICE.includes(f.legacyPrice)&&periodOk?f.legacyPrice:null;
+  return { stopped:!!r.stopped, final, legacyPrice, earlyFinal:finalIssue==='early', finalIssue, w1:stats(w1),w2:stats(w2) };
 }
 function summarizeRoster(roster, submissions){
   if(!Array.isArray(roster)||!roster.length||roster.some(r=>!r||!ID.test(r.id)||!V.isDay(r.start)||(r.withdrawn!==undefined&&typeof r.withdrawn!=='boolean'))||new Set(roster.map(r=>r.id)).size!==roster.length) throw Error('invalid/duplicate start roster');
@@ -66,7 +79,7 @@ function summarizeRoster(roster, submissions){
   const answering=k=>{const a=accepted.reduce((n,r)=>n+r[k].answeredDays,0),d=accepted.reduce((n,r)=>n+r[k].days,0);return {answeredDays:a,days:d,percent:pct(a,d)};};
   const dist=(list,key)=>Object.fromEntries([...list.filter(x=>x!=='未回答'),'未回答・未提出'].map(x=>[x,x==='未回答・未提出'?n-num(r=>r.final[key]!=='未回答'):num(r=>r.final[key]===x)]));
   const timePairs=accepted.filter(r=>r.w1.minutes.length>=MIN_PAIR_DAYS&&r.w2.minutes.length>=MIN_PAIR_DAYS);
-  const legacy=accepted.filter(r=>!r.final.prices&&r.final.legacyPrice!=='未回答');
+  const legacy=accepted.filter(r=>r.legacyPrice);
   const priceDist=k=>Object.fromEntries([...ANSWERS.map(a=>[a,num(r=>r.final.prices?.[k]===a)]),['旧形式で回答',legacy.length],['未回答・未提出',n-num(r=>ANSWERS.includes(r.final.prices?.[k]))-legacy.length]]);
   const finalNew=num(r=>r.final.keep!=='未回答'&&!!r.final.prices&&PRICE_KEYS.every(k=>ANSWERS.includes(r.final.prices[k])));
   const criteria=Object.fromEntries(Object.entries(counts).map(([k,v])=>[k,{count:v,of:n,percent:pct(v,n),threshold:THRESHOLDS[k]*100,met:v/n>=THRESHOLDS[k]}]));
@@ -76,7 +89,7 @@ function summarizeRoster(roster, submissions){
   if(finalNew/n<DECISION.minFinalAnswerRate)reasons.push('final answers (new questions) '+finalNew+'/'+n+' < '+DECISION.minFinalAnswerRate*100+'%');
   const decision=reasons.length?{status:'hold',reasons}:criteria.seeOff.met?{status:'review',reasons:['free only / no use '+criteria.seeOff.percent+'% >= '+criteria.seeOff.threshold+'%']}
    :['continuation','value','payment'].every(k=>criteria[k].met)?{status:'met',reasons:[]}:{status:'not-met',reasons:['continuation','value','payment'].filter(k=>!criteria[k].met)};
-  return {households:n,pairMinAnsweredDays:MIN_PAIR_DAYS,submitted:found.size,valid:accepted.length,missing:n-found.size,invalid:found.size-accepted.length,stopped:roster.filter(r=>r.withdrawn===true||found.get(r.id)?.stopped===true).length,withdrawnOnRoster:roster.filter(r=>r.withdrawn===true).length,finalAnswered:finalNew,earlyFinalExcluded:num(r=>r.earlyFinal),decision,criteria,keep:dist(KEEP,'keep'),prices:{m330:priceDist('m330'),y3300:priceDist('y3300'),m398:priceDist('m398')},payment:{m330Only:num(r=>yes(r,'m330')&&!yes(r,'y3300')),y3300Only:num(r=>yes(r,'y3300')&&!yes(r,'m330')),both:num(r=>yes(r,'m330')&&yes(r,'y3300')),either:counts.payment,m398Comparison:num(r=>yes(r,'m398'))},legacyPrice:{households:legacy.length,answers:Object.fromEntries(LEGACY_PRICE.map(a=>[a,legacy.filter(r=>r.final.legacyPrice===a).length]).filter(([,v])=>v>0))},answering:{week1:answering('w1'),week2:answering('w2')},featureUse:{prep4days:num(r=>r.w2.prepUseDays>=4),refill4days:num(r=>r.w2.refillUseDays>=4),either4DistinctDays:counts.continuation,both4SameDays:num(r=>r.w2.bothUseDays>=4)},paired:{forgot:pair('schoolForgot','schoolAnswered'),missed:pair('missed','missedAnswered'),minutes:{households:timePairs.length,week1:med(timePairs.map(r=>med(r.w1.minutes))),week2:med(timePairs.map(r=>med(r.w2.minutes)))}}, errors};
+  return {households:n,pairMinAnsweredDays:MIN_PAIR_DAYS,submitted:found.size,valid:accepted.length,missing:n-found.size,invalid:found.size-accepted.length,stopped:roster.filter(r=>r.withdrawn===true||found.get(r.id)?.stopped===true).length,withdrawnOnRoster:roster.filter(r=>r.withdrawn===true).length,finalAnswered:finalNew,earlyFinalExcluded:num(r=>r.finalIssue==='early'),finalUndated:num(r=>r.finalIssue==='undated'),finalDateConflict:num(r=>r.finalIssue==='date_conflict'),decision,criteria,keep:dist(KEEP,'keep'),prices:{m330:priceDist('m330'),y3300:priceDist('y3300'),m398:priceDist('m398')},payment:{m330Only:num(r=>yes(r,'m330')&&!yes(r,'y3300')),y3300Only:num(r=>yes(r,'y3300')&&!yes(r,'m330')),both:num(r=>yes(r,'m330')&&yes(r,'y3300')),either:counts.payment,m398Comparison:num(r=>yes(r,'m398'))},legacyPrice:{households:legacy.length,answers:Object.fromEntries(LEGACY_PRICE.map(a=>[a,legacy.filter(r=>r.legacyPrice===a).length]).filter(([,v])=>v>0))},answering:{week1:answering('w1'),week2:answering('w2')},featureUse:{prep4days:num(r=>r.w2.prepUseDays>=4),refill4days:num(r=>r.w2.refillUseDays>=4),either4DistinctDays:counts.continuation,both4SameDays:num(r=>r.w2.bothUseDays>=4)},paired:{forgot:pair('schoolForgot','schoolAnswered'),missed:pair('missed','missedAnswered'),minutes:{households:timePairs.length,week1:med(timePairs.map(r=>med(r.w1.minutes))),week2:med(timePairs.map(r=>med(r.w2.minutes)))}}, errors};
 }
 if(require.main===module){const [ledger,dir]=process.argv.slice(2);if(!ledger||!dir){console.error('usage: validation-roster-summary.cjs started.json records-dir');process.exit(2);}if(!/\.json$/i.test(ledger)){console.error('The start roster is JSON ([{"id":"H001","start":"YYYY-MM-DD"}]); the 第20回 CSV ledger was retired in 第21回.');process.exit(2);}const roster=JSON.parse(fs.readFileSync(ledger,'utf8'));const inputs=fs.readdirSync(dir).filter(f=>f.endsWith('.txt')).map(f=>({id:f.slice(0,-4),text:fs.readFileSync(path.join(dir,f),'utf8')}));console.log(JSON.stringify(summarizeRoster(roster,inputs),null,2));}
 module.exports={readExport,summarizeRoster};

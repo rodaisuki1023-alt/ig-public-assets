@@ -77,7 +77,8 @@ function summarize(rec,today){
 function recordText(rec,today){
  const s=summarize(rec,today),out=['あとこれ 需要検証の記録（端末内で作成）'];
  if(!s.started)return out.concat('まだ開始していません。').join('\n');
- out.push('開始日（0日目）:'+s.start+' / 期間:1〜14日目（'+addDays(s.start,1)+'〜'+s.end+'） / 今日:'+(s.dayNumber>PERIOD?'期間終了':s.dayNumber+'日目'));
+ // 第32回: the export date is written too, so the totals can check when the final answer was saved against it.
+ out.push('開始日（0日目）:'+s.start+' / 期間:1〜14日目（'+addDays(s.start,1)+'〜'+s.end+'） / 今日:'+(s.dayNumber>PERIOD?'期間終了':s.dayNumber+'日目')+' / 出力日:'+today);
  const p=rec.pre;out.push('事前:今の準備='+(p?.how||'-')+' / 準備の分='+(Number.isFinite(p?.minutes)?p.minutes:'-')+' / 直近2週の忘れ物='+(p?.forgot||'-')+' / 直近2週の買い忘れ='+(p?.missed||'-'));
  for(let i=1;i<=Math.min(PERIOD,s.dayNumber);i++){const date=addDays(s.start,i),d=rec.days?.[date]||{};
   out.push([i+'日目 '+date,'準備画面:'+(d.junbi|0)+'回','補充画面:'+(d.hoju|0)+'回','買い物候補へ:'+(d.added|0)+'件','忘れ物:'+(d.forgot||'未回答'),'買い忘れ:'+(d.missed||'未回答'),'準備の分:'+(Number.isFinite(d.minutes)?d.minutes:'未回答'),'役立ち:'+(d.useful||'未回答')].join(' / '))}
@@ -88,7 +89,8 @@ function recordText(rec,today){
  // A record saved with the earlier single question keeps its own line, so it is counted apart and never mixed in.
  const f=rec.final,why=' / 理由='+String(f?.why||'-').slice(0,200);
  if(f&&f.price!=null&&!f.prices)out.push('最終:続けたい機能='+(f.keep||'未回答')+' / 価格への回答='+f.price+why);
- else out.push('最終:続けたい機能='+(f?.keep||'未回答')+' / 月330円='+(f?.prices?.m330||'未回答')+' / 年3300円='+(f?.prices?.y3300||'未回答')+' / 月398円='+(f?.prices?.m398||'未回答')+why);
+ // 第32回: the day the answer was saved (回答日). An answer counts only if it was saved on day 14 or later (the totals check it).
+ else out.push('最終:続けたい機能='+(f?.keep||'未回答')+' / 月330円='+(f?.prices?.m330||'未回答')+' / 年3300円='+(f?.prices?.y3300||'未回答')+' / 月398円='+(f?.prices?.m398||'未回答')+' / 回答日='+(f&&isDay(f.date)?f.date:'未回答')+why);
  return out.join('\n');
 }
 const api=Object.freeze({refillCandidates,prepSummary,summarize,recordText,isDay,addDays,PERIOD});

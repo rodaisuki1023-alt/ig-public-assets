@@ -178,6 +178,9 @@ test('14-day record: explicit start on day 0, days 1-14 with no carried-over ans
   await expect(page.locator('#finalMsg')).toContainText('4つの質問');
   await page.locator('input[name=y3300][value="分からない"]').check(); await page.locator('input[name=p398][value="使わない"]').check(); await page.click('#saveFinal');
   await expect(page.locator('#preview')).toContainText('最終:続けたい機能=補充 / 月330円=使う / 年3300円=分からない / 月398円=使わない');
+  // 第32回: the saved date of the answer and the export date are in the record, so the totals can check them.
+  await expect(page.locator('#preview')).toContainText('月398円=使わない / 回答日=2026-12-15 / 理由=');
+  await expect(page.locator('#preview')).toContainText('今日:14日目 / 出力日:2026-12-15');
   await page.reload(); await expect(page.locator('input[name=y3300][value="分からない"]')).toBeChecked();
   await page.selectOption('#stopReason', '忙しい');
   await page.click('#stop'); await expect(page.locator('#outMsg')).toContainText('もう一度押して');
