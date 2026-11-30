@@ -39,7 +39,18 @@ function runOutDate(start,days){
  if(!Number.isFinite(t)||new Date(t).toISOString().slice(0,10)!==start||!Number.isSafeInteger(days)||days<0)return null;
  return new Date(t+days*86400000).toISOString().slice(0,10);
 }
-const api=Object.freeze({daysLeft,monthly,milkDays,runOutDate});
+/** When to order (第14回, おむつの残り日数): the run-out date minus the days a delivery takes and the spare
+ * days the family wants to keep. Only the visitor's own numbers; nothing is assumed when a value is missing. */
+function orderBy({days,today,leadDays,spareDays=0}){
+ const lead=n(leadDays,{max:60,int:true}),spare=n(spareDays===''||spareDays==null?0:spareDays,{max:60,int:true});
+ if(!Number.isSafeInteger(days)||days<0)return {error:'先に残りの日数を計算してください'};
+ if(lead===null)return {error:'届くまでの日数を0〜60の整数で入力してください'};
+ if(spare===null)return {error:'余裕を持つ日数を0〜60の整数で入力してください'};
+ const end=runOutDate(today,days);if(!end)return {error:'今日の日付を読めませんでした'};
+ const margin=days-lead-spare,date=runOutDate(today,Math.max(0,margin));
+ return {runOut:end,orderDate:date,margin,status:margin>0?'later':margin===0?'today':'late'};
+}
+const api=Object.freeze({daysLeft,monthly,milkDays,runOutDate,orderBy});
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 root.AtokoreTools=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

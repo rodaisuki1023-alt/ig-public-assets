@@ -1,0 +1,13 @@
+const test=require('node:test'),a=require('node:assert/strict');
+// 第30回: the record uses the three separate price questions (月330円・年3,300円・月398円).
+const V=require('../atokore-validation-v51/validation-core-v51.js');
+const {summarizeRoster}=require('../scripts/atokore/validation-roster-summary.cjs');
+const start='2026-12-01', ledger=['H001','H002','H003','H004'].map(id=>({id,start}));
+const rec=(stop=null)=>{const days={};for(let i=1;i<=14;i++)days[V.addDays(start,i)]={junbi:i>=8&&i<=9?1:0,hoju:i>=10&&i<=11?1:0,forgot:i%7===0?'登園なし':'なし',missed:'なし',minutes:0,useful:'少し'};return V.recordText({start,days,stop:stop?{date:V.addDays(start,stop)}:null,final:stop?null:{keep:'両方',prices:{m330:'使う',y3300:'使わない',m398:'使う'}}},'2026-12-20')};
+test('missing, stopped and invalid households stay in denominator; distinct feature days',()=>{const r=summarizeRoster(ledger,[{id:'H001',text:rec()},{id:'H002',text:rec(3)},{id:'H003',text:rec().replace('経過7日中','経過8日中')}]);a.equal(r.households,4);a.equal(r.valid,2);a.equal(r.missing,1);a.equal(r.invalid,1);a.equal(r.stopped,1);a.equal(r.criteria.continuation.count,1);a.equal(r.criteria.payment.percent,25);a.equal(r.featureUse.prep4days,0);a.equal(r.featureUse.refill4days,0);a.equal(r.paired.minutes.households,1);a.equal(r.paired.minutes.week1,0);});
+test('duplicates are not counted; unknown records are reported',()=>{const r=summarizeRoster(ledger,[{id:'H001',text:rec()},{id:'H001',text:rec()},{id:'H999',text:rec()}]);a.equal(r.valid,0);a.equal(r.households,4);a.equal(r.errors.length,2);a.throws(()=>summarizeRoster([ledger[0],ledger[0]],[]));});
+test('rejects mismatched dates and nonnumeric values',()=>{const r=summarizeRoster(ledger,[{id:'H001',text:rec().replace('1日目 2026-12-02','1日目 2026-12-03')},{id:'H002',text:rec().replace('準備の分:0','準備の分:Infinity')}]);a.equal(r.valid,0);a.equal(r.invalid,2);});
+
+test('withdrawn without submission remains in roster and blank minutes is not zero',()=>{const r=summarizeRoster(ledger.map(x=>({...x,withdrawn:x.id==='H004'})),[{id:'H001',text:rec().replace('準備の分:0','準備の分:')}]);a.equal(r.households,4);a.equal(r.stopped,1);a.equal(r.missing,3);a.equal(r.invalid,1);});
+test('identical exports under two different IDs are flagged without shrinking denominator',()=>{const r=summarizeRoster(ledger,[{id:'H001',text:rec()},{id:'H002',text:rec()}]);a.equal(r.valid,0);a.equal(r.invalid,2);a.equal(r.households,4);a.equal(r.criteria.payment.count,0);});
+test('pair metrics require four comparable answered days in each week',()=>{const r=summarizeRoster(ledger,[{id:'H001',text:rec(3)}]);a.equal(r.paired.forgot.households,0);a.equal(r.paired.minutes.households,0);a.equal(r.pairMinAnsweredDays,4);});

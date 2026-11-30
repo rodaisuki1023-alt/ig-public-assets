@@ -17,9 +17,14 @@ const FEATURES=Object.freeze({
  familyShare:{name:'家族2人の共有',tier:'free',available:true},
  cloudPhotos:{name:'家族で共有する写真',tier:'free',available:true},
  manualBackup:{name:'手動バックアップ・復元',tier:'free',available:true},
+ // v51 第29回: the paid candidates the owner listed (2026-11-30). All are ideas under validation, none exists or can be bought.
  morePhotos:{name:'共有写真を20枚まで',tier:'premium',available:false},
+ autoForecast:{name:'購入記録からの自動補充予測',tier:'premium',available:false},
  refillNotice:{name:'切れそうな物のお知らせ',tier:'premium',available:false},
  autoPrep:{name:'曜日別の準備の自動表示（高度）',tier:'premium',available:false},
+ multiChild:{name:'複数の子どもの高度な管理',tier:'premium',available:false},
+ shortageAuto:{name:'不足品の自動集計・買い物候補の自動作成',tier:'premium',available:false},
+ familyRoles:{name:'高度な家族分担（準備・購入の担当）',tier:'premium',available:false},
  autoBackup:{name:'自動バックアップ履歴',tier:'premium',available:false},
 });
 const int=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max?v:null;

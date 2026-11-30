@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="data:,">
+<title>補充のお知らせ（需要検証の模擬画面）</title>
+<link rel="stylesheet" href="../validation-v51.css">
+</head>
+<body>
+<main>
+<p class="mock" role="note">需要検証のための模擬画面です。実際の通知は送りません。この画面を開いたときに、届くはずだったお知らせを表示します。購入・外部への送信もしません。</p>
+<h1>補充のお知らせ</h1>
+<p class="note">残りの日数が「届くまでの日数＋余裕を持つ日数」以下になった物を、理由と一緒に知らせます（有料機能の候補です。今は無料の検証用です）。</p>
+
+<section aria-labelledby="sNow">
+<h2 id="sNow">今日のお知らせ</h2>
+<div id="cards"></div>
+<p class="status" id="msg" role="status" aria-live="polite"></p>
+</section>
+
+<section aria-labelledby="sBuy">
+<h2 id="sBuy">買い物候補（模擬）</h2>
+<ul class="items" id="buyList"></ul>
+</section>
+
+<section aria-labelledby="sItems">
+<h2 id="sItems">見張る物</h2>
+<div class="scroll"><table class="edit"><thead><tr><th>名前</th><th>今ある量</th><th>単位</th><th>1日に使う量</th><th>届くまで(日)</th><th>余裕(日)</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="row" style="margin-top:6px"><input type="text" id="newName" maxlength="40" placeholder="例：おしりふき" aria-label="見張る物の名前"><button type="button" id="add">追加</button><button type="button" class="ghost" id="sample">例で試す</button></div>
+<p class="note">量はご家庭の数字で入れてください。分からない物は空のままにすると、見積もらずに「残りを確認」と表示します。</p>
+</section>
+<nav><p><a href="../">記録と質問のページへ</a>　<a href="../junbi/">明日の保育園準備（模擬）</a></p></nav>
+</main>
+<script src="../validation-core-v51.js"></script>
+<script src="../validation-store-v51.js"></script>
+<script>
+(function(){
+'use strict';
+const S=window.AtokoreValidationStore,V=window.AtokoreValidation,$=id=>document.getElementById(id);
+const rec=S.get();
+const say=(t,err)=>{$('msg').textContent=t;$('msg').classList.toggle('error',!!err)};
+if(S.locked())say('保存された記録を読めないため、この画面での変更は保存しません。',true);
+S.opened('hoju');
+const uid=()=>'i-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,6);
+let model=rec.hoju&&Array.isArray(rec.hoju.items)&&rec.hoju.state&&Array.isArray(rec.hoju.buys)?rec.hoju:{items:[],state:{snoozed:{},muted:{},added:{}},buys:[]};
+const persist=()=>{rec.hoju=model;S.save()};
+const md=d=>d.slice(5).replace('-','/').replace(/^0/,'');
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function btn(text,cls,on){const b=el('button',text,cls);b.type='button';b.addEventListener('click',on);return b}
+function paint(){
+ const box=$('cards');box.replaceChildren();
+ let list;try{list=V.refillCandidates(model.items,S.today(),model.state)}catch(_){say('保存された内容を読めませんでした。「例で試す」か、新しく入れ直してください。',true);model={items:[],state:{snoozed:{},muted:{},added:{}},buys:[]};list=[]}
+ const shown=list.filter(x=>x.status==='notify'||x.status==='check');
+ if(!model.items.length)box.append(el('p','下の「見張る物」に入れるか、「例で試す」を押してください。','note'));
+ else if(!shown.length)box.append(el('p','今日のお知らせはありません。','note'));
+ for(const x of shown){
+  const card=el('div',null,'card'+(x.status==='notify'?' notify':''));
+  if(x.status==='check'){card.append(el('div',x.name+'：残りを確認してください','name'),el('p',x.reason,'note'));box.append(card);continue}
+  card.append(el('div',x.name+'：あと約'+x.daysLeft+'日（'+md(x.runOut)+'ごろまで）','name'),el('p',x.reason+'なので、お知らせしています。','note'));
+  const row=el('div',null,'row');
+  row.append(btn('買い物候補に入れる','',()=>{model.buys.push({name:x.name});model.state.added[x.id]=S.today();S.day().added=(S.day().added|0)+1;persist();say(x.name+'を買い物候補に入れました（模擬）。');paint()}),
+   btn('明日もう一度','ghost',()=>{model.state.snoozed[x.id]=V.addDays(S.today(),1);persist();say('明日もう一度お知らせします（模擬）。');paint()}),
+   btn('この物は知らせない','ghost',()=>{model.state.muted[x.id]=true;persist();say(x.name+'のお知らせを止めました。下の表でいつでも戻せます。');paint()}));
+  card.append(row);box.append(card);
+ }
+ const quiet=list.filter(x=>x.status==='added'||x.status==='snoozed');
+ if(quiet.length)box.append(el('p',quiet.map(x=>x.name+(x.status==='added'?'（買い物候補に入れ済み）':'（'+md(x.until)+'にもう一度）')).join('、'),'note'));
+ const ul=$('buyList');ul.replaceChildren();
+ model.buys.forEach((b,i)=>{const li=el('li');li.append(el('span',b.name,'name'),btn('外す','ghost',()=>{model.buys.splice(i,1);persist();paint()}));ul.append(li)});
+ if(!model.buys.length)ul.append(el('li','まだありません'));
+ const tb=$('rows');tb.replaceChildren();
+ model.items.forEach((it,i)=>{const tr=el('tr');tr.append(el('td',it.name,'nm'));
+  for(const [key,type,word] of [['qty','number','今ある量'],['unit','text','単位'],['perDay','number','1日に使う量'],['leadDays','number','届くまでの日数'],['spareDays','number','余裕を持つ日数']]){
+   const td=el('td');td.dataset.label=word;const inp=document.createElement('input');inp.type=type;inp.value=it[key]??'';inp.setAttribute('aria-label',it.name+'の'+word);if(type==='number'){inp.min='0';inp.step=key==='perDay'?'any':'1';inp.inputMode=key==='perDay'?'decimal':'numeric'}
+   inp.addEventListener('change',()=>{if(type==='text')it[key]=inp.value.trim().slice(0,10)||'個';else{const v=inp.value===''?null:Number(inp.value);it[key]=Number.isFinite(v)&&v>=0?(key==='perDay'?v:Math.floor(v)):null}
+    delete model.state.added[it.id];delete model.state.snoozed[it.id];persist();paint()});td.append(inp);tr.append(td)}
+  const td=el('td',null,'act');
+  td.append(model.state.muted[it.id]?btn('知らせる','ghost',()=>{delete model.state.muted[it.id];persist();paint()}):btn('削除','ghost',()=>{model.items.splice(i,1);persist();paint()}));
+  tr.append(td);tb.append(tr)});
+}
+$('add').addEventListener('click',()=>{const n=$('newName').value.trim().slice(0,40);if(!n)return;if(model.items.length>=20)return say('20件までです。',true);
+ model.items.push({id:uid(),name:n,unit:'個',qty:null,perDay:null,leadDays:null,spareDays:0});$('newName').value='';persist();paint()});
+$('sample').addEventListener('click',()=>{model={items:[
+  {id:uid(),name:'おむつ',unit:'枚',qty:40,perDay:6,leadDays:2,spareDays:2},
+  {id:uid(),name:'おしりふき',unit:'パック',qty:1,perDay:0.34,leadDays:2,spareDays:1},
+  {id:uid(),name:'粉ミルク',unit:'g',qty:null,perDay:null,leadDays:2,spareDays:2}],state:{snoozed:{},muted:{},added:{}},buys:[]};persist();say('例を入れました。');paint()});
+paint();
+})();
+</script>
+</body>
+</html>

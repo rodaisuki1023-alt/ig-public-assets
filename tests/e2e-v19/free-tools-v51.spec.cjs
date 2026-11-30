@@ -1,0 +1,235 @@
+// v51 第14回: the isolated drafts in a real browser — free SEO tools (packing list to print, diaper days and
+// order date) and the demand validation mocks (明日の保育園準備, 補充のお知らせ, 14-day record).
+// Each page must work at 320-430px with 44px targets, keep everything on the phone and send nothing.
+const { test, expect } = require('@playwright/test');
+const BASE = '/drafts/';
+const PACK = BASE + 'atokore-tools-v51/hoikuen-mochimono/', DIAPER = BASE + 'atokore-tools-v51/omutsu-nokori/';
+const OUTING = BASE + 'atokore-tools-v51/odekake-mochimono/';   // 第29回
+const VAL = BASE + 'atokore-validation-v51/';
+
+async function visit(page, url) {
+  page.__errors = []; page.__foreign = [];
+  page.on('pageerror', e => page.__errors.push(String(e)));
+  page.on('console', m => { if (m.type() === 'error') page.__errors.push(m.text()); });
+  page.on('request', r => { const u = new URL(r.url()); if (u.origin !== new URL(page.url() === 'about:blank' ? r.url() : page.url()).origin) page.__foreign.push(r.url()); });
+  await page.goto(url);
+}
+// No sideways scrolling; every visible control is at least 44px high (and buttons 44px wide).
+const layout = page => page.evaluate(() => ({
+  overflow: document.documentElement.scrollWidth - innerWidth,
+  small: [...document.querySelectorAll('button, input:not([type=checkbox]):not([type=radio]), select')].filter(e => {
+    const r = e.getBoundingClientRect(); if (!r.width || !r.height || getComputedStyle(e).visibility === 'hidden') return false;
+    return r.height < 43.5 || (e.tagName === 'BUTTON' && r.width < 43.5);
+  }).map(e => e.textContent || e.getAttribute('aria-label') || e.id),
+}));
+
+for (const width of [320, 393, 430]) {
+  test(`free tools and mocks fit ${width}px with 44px targets`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    for (const url of [PACK, DIAPER, OUTING, VAL, VAL + 'junbi/', VAL + 'hoju/']) {
+      await visit(page, url);
+      if (url.endsWith('junbi/') || url.endsWith('hoju/')) await page.getByRole('button', { name: '例で試す' }).click();
+      expect(await layout(page), url).toEqual({ overflow: 0, small: [] });
+    }
+  });
+}
+
+test('packing list: example list, an item for every day, a second child, an event, the day and week lists, saved on the phone', async ({ page }) => {
+  await visit(page, PACK);
+  const first = await page.locator('#outDate').inputValue();
+  const weekday = await page.evaluate(d => new Date(d + 'T00:00:00Z').getUTCDay(), first);
+  expect(weekday).toBeGreaterThanOrEqual(1); expect(weekday).toBeLessThanOrEqual(5);
+  await expect(page.locator('#dayItems li', { hasText: 'おむつ' })).toContainText('例');
+  await page.fill('#dayNew', '水筒'); await page.click('#dayAdd');
+  await page.fill('#dayNew', '水筒'); await page.click('#dayAdd');
+  await expect(page.locator('#dayStatus')).toContainText('もう入っています');
+  await expect(page.locator('#dayOut')).toContainText('水筒');
+  await page.fill('#kidName', '下の子'); await page.click('#kidAdd');
+  await expect(page.locator('#kidTabs [role=tab]')).toHaveCount(2);
+  await expect(page.locator('#dayItems')).toContainText('水筒');                 // copied from the first child
+  // An event for the second child on the shown date adds rows for that child only.
+  await page.fill('#evDate', first); await page.getByRole('button', { name: '例：プール' }).click(); await page.click('#evAdd');
+  const lists = page.locator('#dayOut ul.items');
+  await expect(lists.nth(1)).toContainText('水着'); await expect(lists.nth(0)).not.toContainText('水着');
+  await expect(lists.nth(1).locator('li', { hasText: '水着' })).toContainText('プール');
+  await expect(page.locator('#weekOut table')).toHaveCount(2);
+  // Printing the day hides the editors and the week table; printing the week hides the day list.
+  await page.evaluate(() => { window.print = () => {}; });
+  await page.click('#printDay'); await page.emulateMedia({ media: 'print' });
+  await expect(page.locator('#tableSection')).toBeHidden(); await expect(page.locator('#dayItems')).toBeHidden(); await expect(page.locator('#dayOut')).toBeVisible();
+  await page.evaluate(() => { document.body.dataset.print = 'week'; });
+  await expect(page.locator('#daySection')).toBeHidden(); await expect(page.locator('#weekOut')).toBeVisible();
+  await page.emulateMedia({ media: 'screen' });
+  await page.click('#copyDay'); await expect(page.locator('#dayStatus')).toContainText(/コピー/);
+  await page.reload();
+  await expect(page.locator('#kidTabs [role=tab]')).toHaveCount(2);
+  await expect(page.locator('#evList')).toContainText('プール');
+  expect(page.__errors).toEqual([]); expect(page.__foreign).toEqual([]);
+});
+
+test('packing list: an unreadable save is never overwritten', async ({ page }) => {
+  await page.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('atokoreToolsDaycareV2', '{"v":9}'); } });
+  await visit(page, PACK);
+  await expect(page.locator('#dayStatus')).toContainText('保存しません');
+  await page.fill('#dayNew', '水筒'); await page.click('#dayAdd');
+  expect(await page.evaluate(() => localStorage.getItem('atokoreToolsDaycareV2'))).toBe('{"v":9}');
+});
+
+test('diaper days: total, days left, order date; same day and late cases; input errors explained', async ({ page }) => {
+  await visit(page, DIAPER);
+  await page.click('#go'); await expect(page.locator('#out')).toContainText('袋の数');
+  await page.fill('#bags', '2'); await page.fill('#perBag', '60'); await page.fill('#loose', '10'); await page.fill('#perDay', '6');
+  await page.click('#go');
+  await expect(page.locator('#out')).toContainText('あと約21日'); await expect(page.locator('#out')).toContainText('合計130枚');
+  await expect(page.locator('#out')).toContainText('届くまでの日数');
+  await page.fill('#lead', '2'); await page.fill('#spare', '2'); await page.click('#go');
+  const expected = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 17); return (d.getMonth() + 1) + '月' + d.getDate() + '日までに注文'; });
+  await expect(page.locator('#out')).toContainText(expected);
+  await page.fill('#lead', '19'); await page.click('#go'); await expect(page.locator('#out')).toContainText('今日が注文の目安日');
+  await page.fill('#lead', '30'); await page.click('#go'); await expect(page.locator('#out')).toContainText('目安日を過ぎています');
+  await page.fill('#lead', '1.5'); await page.click('#go'); await expect(page.locator('#out')).toContainText('0〜60の整数');
+  expect(page.__errors).toEqual([]); expect(page.__foreign).toEqual([]);
+});
+
+test('tomorrow\'s preparation mock: next school day, shortage only added on a tap, reads the list tool read-only', async ({ page }) => {
+  await visit(page, PACK);                                         // the free tool's list on this phone
+  await page.fill('#dayNew', '水筒'); await page.click('#dayAdd');
+  const tool = await page.evaluate(() => localStorage.getItem('atokoreToolsDaycareV2'));
+  await visit(page, VAL + 'junbi/');
+  await expect(page.locator('#sum')).toContainText('まず下の');
+  await page.getByRole('button', { name: '持ち物リストのツールから読み込む' }).click();
+  await expect(page.locator('#sum')).toContainText('水筒');
+  expect(await page.evaluate(() => localStorage.getItem('atokoreToolsDaycareV2'))).toBe(tool);
+  await page.getByRole('button', { name: '例で試す' }).click();
+  await expect(page.locator('#sum')).toContainText('おむつ：明日 5枚 使う予定／今 3枚');
+  await expect(page.locator('#buyList')).toContainText('まだありません');      // nothing added by itself
+  await page.getByRole('button', { name: '2枚を買い物候補に入れる' }).click();
+  await expect(page.locator('#buyList')).toContainText('おむつ 2枚');
+  await expect(page.locator('#sum')).toContainText('買い物候補に入っています');
+  await expect(page.locator('#sum')).toContainText('おしりふき：明日 2パック 使う予定／今 0パック');   // both children's wipes
+  // An unknown amount is asked about, never guessed.
+  await page.getByLabel('おしりふきの今ある数').fill(''); await page.getByLabel('おしりふきの今ある数').blur();
+  await expect(page.locator('#sum')).toContainText('今ある数が分からない物が1件');
+  // A tick is kept for that date only; the page counts its openings for the 14-day record.
+  await page.locator('#sum input[type=checkbox]').first().check(); await page.reload();
+  await expect(page.locator('#sum input[type=checkbox]').first()).toBeChecked();
+  const rec = await page.evaluate(() => JSON.parse(localStorage.getItem('atokoreValidationV2')));
+  expect(Object.values(rec.days)[0]).toMatchObject({ junbi: 2, added: 1 });
+  expect(page.__errors).toEqual([]); expect(page.__foreign).toEqual([]);
+});
+
+test('refill reminder mock: reason shown, unknown amount asks to check, snooze / add / off quiet it; no real notification', async ({ page }) => {
+  await page.addInitScript(() => { window.__notified = 0; window.Notification = function () { window.__notified++; }; });
+  await visit(page, VAL + 'hoju/');
+  await page.getByRole('button', { name: '例で試す' }).click();
+  const cards = page.locator('#cards .card');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.nth(0)).toContainText('おしりふき：あと約2日'); await expect(cards.nth(0)).toContainText('届くまで2日＋余裕1日＝3日以内');
+  await expect(cards.nth(1)).toContainText('粉ミルク：残りを確認してください');
+  await cards.nth(0).getByRole('button', { name: '明日もう一度' }).click();
+  await expect(page.locator('#cards')).toContainText('にもう一度');
+  await expect(page.locator('#cards .card.notify')).toHaveCount(0);
+  // Changing the amount clears the snooze; then the item goes on the list and stays quiet.
+  await page.getByLabel('おしりふきの今ある量').fill('0'); await page.getByLabel('おしりふきの今ある量').blur();
+  await page.locator('#cards .card.notify').getByRole('button', { name: '買い物候補に入れる' }).click();
+  await expect(page.locator('#buyList')).toContainText('おしりふき'); await expect(page.locator('#cards')).toContainText('買い物候補に入れ済み');
+  await page.getByLabel('粉ミルクの今ある量').fill('300'); await page.getByLabel('粉ミルクの今ある量').blur();
+  await page.getByLabel('粉ミルクの1日に使う量').fill('100'); await page.getByLabel('粉ミルクの1日に使う量').blur();
+  await expect(page.locator('#cards .card.notify')).toContainText('粉ミルク：あと約3日');
+  await page.locator('#cards .card.notify').getByRole('button', { name: 'この物は知らせない' }).click();
+  await expect(page.locator('#cards')).toContainText('今日のお知らせはありません');
+  expect(await page.evaluate(() => window.__notified)).toBe(0);
+  expect(page.__errors).toEqual([]); expect(page.__foreign).toEqual([]);
+});
+
+test('14-day record: explicit start on day 0, days 1-14 with no carried-over answers, blank time cleared, stop and erase need two presses', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-01T21:00:00+09:00'));
+  await visit(page, VAL);
+  await expect(page.locator('#dayInfo')).toContainText('まだ始めていません');
+  await expect(page.locator('#todaySection')).toBeHidden();
+  await page.click('#begin'); await expect(page.locator('#preMsg')).toContainText('3つに答えて');
+  await page.getByLabel('紙・メモに書いている').check(); await page.locator('input[name=preForgot][value="1〜2回"]').check(); await page.locator('input[name=preMissed][value="0回"]').check();
+  await page.fill('#preMinutes', '15'); await page.click('#begin');
+  await expect(page.locator('#dayInfo')).toContainText('今日が0日目（2026-12-01）');
+  await expect(page.locator('#preSection')).toBeHidden(); await expect(page.locator('#todaySection')).toBeHidden();
+  // Day 1: answer, then the next day starts with nothing selected.
+  await page.clock.setFixedTime(new Date('2026-12-02T21:00:00+09:00')); await page.reload();
+  await expect(page.locator('#dayInfo')).toContainText('1日目／14日（いつもどおりの週）');
+  await page.locator('input[name=forgot][value="なし"]').check(); await page.fill('#minutes', '12'); await page.getByLabel('使わなかった').check();
+  await page.click('#saveDay'); await expect(page.locator('#dayMsg')).toHaveText('保存しました。');
+  await page.fill('#minutes', ''); await page.click('#saveDay');                     // a cleared time is "no answer"
+  await expect(page.locator('#preview')).toContainText('1日目 2026-12-02 / 準備画面:0回 / 補充画面:0回 / 買い物候補へ:0件 / 忘れ物:なし / 買い忘れ:未回答 / 準備の分:未回答');
+  await page.clock.setFixedTime(new Date('2026-12-10T21:00:00+09:00'));
+  await visit(page, VAL + 'hoju/'); await visit(page, VAL);                          // day 9 (the mock week): one opening
+  await expect(page.locator('#dayInfo')).toContainText('9日目／14日（模擬画面を使う週）');
+  expect(await page.locator('input[name=forgot]:checked').count()).toBe(0);
+  await page.locator('input[name=forgot][value="登園なし"]').check(); await page.click('#saveDay');
+  await expect(page.locator('#preview')).toContainText('事前:今の準備=紙 / 準備の分=15 / 直近2週の忘れ物=1〜2回 / 直近2週の買い忘れ=0回');
+  await expect(page.locator('#preview')).toContainText('1〜7日目（いつもどおり）: 経過7日中 回答1日・未回答6日・登園なし0日');
+  await expect(page.locator('#preview')).toContainText('8〜14日目（模擬画面）: 経過2日中 回答1日・未回答1日・登園なし1日 / 準備画面を使った日0日（0回） / 補充画面を使った日1日（1回）');
+  await page.click('#saveFinal'); await expect(page.locator('#finalMsg')).toContainText('4つの質問');
+  // 第30回: three separate price questions; all must be answered (分からない is an answer) and each is kept apart.
+  await page.getByLabel('補充のお知らせ').check(); await expect(page.locator('#priceText')).toContainText('税込の想定');
+  for (const n of ['p330', 'y3300', 'p398']) await expect(page.locator(`input[name=${n}]`)).toHaveCount(3);
+  await page.locator('input[name=p330][value="使う"]').check(); await page.click('#saveFinal');
+  await expect(page.locator('#finalMsg')).toContainText('4つの質問');
+  await page.locator('input[name=y3300][value="分からない"]').check(); await page.locator('input[name=p398][value="使わない"]').check(); await page.click('#saveFinal');
+  await expect(page.locator('#preview')).toContainText('最終:続けたい機能=補充 / 月330円=使う / 年3300円=分からない / 月398円=使わない');
+  await page.reload(); await expect(page.locator('input[name=y3300][value="分からない"]')).toBeChecked();
+  await page.selectOption('#stopReason', '忙しい');
+  await page.click('#stop'); await expect(page.locator('#outMsg')).toContainText('もう一度押して');
+  await page.click('#stop'); await expect(page.locator('#dayInfo')).toContainText('9日目に途中でやめました');
+  await expect(page.locator('#todaySection')).toBeHidden(); await expect(page.locator('#preview')).toContainText('途中でやめた:9日目（忙しい）');
+  await page.click('#erase'); await expect(page.locator('#outMsg')).toContainText('もう一度押して');
+  expect(await page.evaluate(() => localStorage.getItem('atokoreValidationV2'))).not.toBeNull();
+  await page.click('#erase'); await expect(page.locator('#outMsg')).toHaveText('消しました。');
+  expect(await page.evaluate(() => localStorage.getItem('atokoreValidationV2'))).toBeNull();
+  expect(page.__errors).toEqual([]); expect(page.__foreign).toEqual([]);
+});
+
+test('packing list on a weekend: the day list and the week table show the coming week', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-28T10:00:00+09:00'));        // a Saturday
+  await visit(page, PACK);
+  await expect(page.locator('#outDate')).toHaveValue('2026-11-30');
+  await expect(page.locator('#wkLabel')).toHaveText('11/30からの週');
+  await page.clock.setFixedTime(new Date('2026-12-02T10:00:00+09:00'));        // a Wednesday: its own week
+  await page.reload();
+  await expect(page.locator('#wkLabel')).toHaveText('11/30からの週');
+  await expect(page.locator('#outDate')).toHaveValue('2026-12-03');
+});
+
+test('outing checklist (第29回): age examples marked 例, own rows survive an age change and a reload, checks, copy; nothing sent', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.setViewportSize({ width: 393, height: 852 });
+  await visit(page, OUTING);
+  await expect(page.locator('#items li')).toHaveCount(1);
+  await page.getByRole('button', { name: '0〜5か月' }).click();
+  await expect(page.getByRole('button', { name: '0〜5か月' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#items')).toContainText('マイナ保険証または資格確認書');
+  expect(await page.locator('#items li').count()).toBe(await page.locator('#items .example').count());
+  await page.fill('#newItem', '日焼け止め'); await page.press('#newItem', 'Enter');
+  await expect(page.locator('#status')).toContainText('1件追加しました');
+  await page.getByRole('checkbox', { name: '日焼け止め' }).check();
+  await expect(page.locator('#count')).toHaveText(/^1\/\d+$/);
+  await page.getByRole('button', { name: '3歳〜' }).click();
+  await expect(page.locator('#items')).not.toContainText('おしりふき');
+  await page.reload();
+  await expect(page.getByRole('checkbox', { name: '日焼け止め' })).toBeChecked();
+  await expect(page.getByRole('button', { name: '3歳〜' })).toHaveAttribute('aria-pressed', 'true');
+  await page.click('#copy');
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  expect(text.split('\n')[0]).toBe('お出かけの持ち物（3歳〜）'); expect(text).toContain('☑ 日焼け止め');
+  await page.getByRole('button', { name: '日焼け止めを削除' }).click();
+  await expect(page.locator('#items')).not.toContainText('日焼け止め');
+  expect(await layout(page)).toEqual({ overflow: 0, small: [] });
+  expect(page.__errors).toEqual([]); expect(page.__foreign).toEqual([]);
+});
+
+test('outing checklist: an unreadable save is never overwritten', async ({ page }) => {
+  await visit(page, OUTING);
+  await page.evaluate(() => localStorage.setItem('atokoreToolsOutingV1', '{"v":9}'));
+  await page.reload();
+  await expect(page.locator('#status')).toContainText('読めない');
+  await page.getByRole('button', { name: '1〜2歳' }).click();
+  expect(await page.evaluate(() => localStorage.getItem('atokoreToolsOutingV1'))).toBe('{"v":9}');
+});

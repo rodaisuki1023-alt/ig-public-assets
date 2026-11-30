@@ -28,6 +28,12 @@ if (process.env.E2E_BUNDLE) {
   fs.rmSync(preview, { recursive: true, force: true }); fs.renameSync(tmp, preview);
 }
 
+// v51 第14回: the isolated drafts (free tools, demand validation mocks) at /drafts/, laid out like the
+// repository so their relative links (e.g. the mock's ../../atokore-live-v125/family-prep-v51.js) work.
+const drafts = path.join(root, 'drafts');
+for (const dir of ['atokore-tools-v51', 'atokore-validation-v51']) fs.cpSync(path.join(repo, dir), path.join(drafts, dir), { recursive: true });
+fs.mkdirSync(path.join(drafts, 'atokore-live-v125'), { recursive: true });
+fs.copyFileSync(path.join(repo, 'atokore-live-v125/family-prep-v51.js'), path.join(drafts, 'atokore-live-v125/family-prep-v51.js'));
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');

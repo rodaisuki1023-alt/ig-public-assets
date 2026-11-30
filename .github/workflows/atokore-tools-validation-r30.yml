@@ -1,0 +1,44 @@
+# 第30回: the independent Draft PR for the free tools, the demand-validation drafts and the paid-candidate list
+# (based on #120's 8568b9f). It deploys nothing and reads no secret. The E2E specs (free tools included) are collected
+# by the v19 workflow (Chromium and WebKit); this job pins the changed files and runs the unit tests that no other
+# workflow lists.
+name: Atokore tools and validation (r30)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/atokore-tools-validation-r30.yml'
+permissions:
+  contents: read
+concurrency:
+  group: atokore-tools-validation-r30-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  unit:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'claude/atokore-v51-r30-tools-validation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Only the approved files differ from 8568b9f (no trial Worker, no auth code, no secrets)
+        run: |
+          git merge-base --is-ancestor 8568b9f2a5b526b70f3c8263aa8c331d55db55a6 HEAD
+          actual="$(git diff --name-only 8568b9f2a5b526b70f3c8263aa8c331d55db55a6 HEAD | LC_ALL=C sort)"
+          expected="$(printf '%s\n' '.github/workflows/atokore-tools-validation-r30.yml' 'atokore-live-v125/entitlements-v51.js' 'atokore-live-v125/index.html' 'atokore-live-v125/service-worker.js' 'atokore-tools-v51/hoikuen-mochimono/index.html' 'atokore-tools-v51/odekake-mochimono/index.html' 'atokore-tools-v51/omutsu-nokori/index.html' 'atokore-tools-v51/tools-calc-v51.js' 'atokore-tools-v51/tools-list-v51.js' 'atokore-tools-v51/tools-outing-v51.js' 'atokore-validation-v51/hoju/index.html' 'atokore-validation-v51/index.html' 'atokore-validation-v51/junbi/index.html' 'atokore-validation-v51/validation-core-v51.js' 'atokore-validation-v51/validation-store-v51.js' 'atokore-validation-v51/validation-v51.css' 'scripts/atokore/build-tools-public.cjs' 'scripts/atokore/out-guard.cjs' 'scripts/atokore/validation-roster-summary.cjs' 'scripts/atokore/validation-summary.cjs' 'tests/atokore-add-clarity-v18.test.cjs' 'tests/atokore-baby-focus-v17.test.cjs' 'tests/atokore-distinct-icons.test.cjs' 'tests/atokore-edit-after-add.test.cjs' 'tests/atokore-entitlements-v51.test.cjs' 'tests/atokore-free-tools-v51.test.cjs' 'tests/atokore-quick-add.test.cjs' 'tests/atokore-routine-catalog-v20.test.cjs' 'tests/atokore-tools-outing-v51.test.cjs' 'tests/atokore-tools-public-build.test.cjs' 'tests/atokore-validation-roster.test.cjs' 'tests/atokore-validation-summary.test.cjs' 'tests/e2e-v19/free-tools-v51.spec.cjs' 'tests/e2e-v19/server.cjs' | LC_ALL=C sort)"
+          test "$actual" = "$expected"
+          # (an inverted command does not stop the step under errexit, so fail explicitly; this file itself is skipped)
+          if git diff 8568b9f2a5b526b70f3c8263aa8c331d55db55a6 HEAD -- . ':!.github/workflows/atokore-tools-validation-r30.yml' | grep -nE 'workers\.dev|TRIAL_PASSPHRASE|TRIAL_SIGNING_KEY|sb_secret_'; then exit 1; fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install test tools (pinned versions)
+        run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 acorn@8.18.0 jpeg-js@0.4.4
+      - name: Free tools, publish copy, demand validation totals, paid-candidate list
+        run: |
+          node --test tests/atokore-free-tools-v51.test.cjs tests/atokore-tools-outing-v51.test.cjs tests/atokore-tools-public-build.test.cjs
+          node --test tests/atokore-validation-summary.test.cjs tests/atokore-validation-roster.test.cjs tests/atokore-entitlements-v51.test.cjs
+      - name: Whole unit suite (the regression of the cache version and everything else)
+        run: node --test tests/*.test.cjs
