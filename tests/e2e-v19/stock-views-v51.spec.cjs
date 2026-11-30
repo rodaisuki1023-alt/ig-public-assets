@@ -125,7 +125,9 @@ test('1行表示: the name opens the product detail with the whole name; search,
   await open(page, { [KEY]: many(), [PREF]: { stockView: 'row' } });
   await go(page, 'stock');
   const long = row(page, 4);
-  expect(await long.locator('.name').evaluate(n => n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1)).toBe(true);   // cut after two lines
+  // 第27回: measured once the 1行表示 layout is on the screen (WebKit CI once measured before the redraw was done).
+  await expect(page.locator('#pg-stock')).toHaveClass(/atk-stock-row-mode/);
+  await expect.poll(() => long.locator('.name').evaluate(n => n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1)).toBe(true);   // cut after two lines
   await expect(long.locator('.name')).toHaveAttribute('title', LONG);
   await long.locator('.name').click();
   // The detail shows the whole name (its brand on its own line, as before 第24回).
