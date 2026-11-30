@@ -13,7 +13,21 @@ const pinch = (page, selector) => page.evaluate(sel => {
   const el = document.querySelector(sel); if (!el) return 'missing';
   return ['gesturestart', 'gesturechange', 'gestureend'].map(type => { const e = new Event(type, { bubbles: true, cancelable: true }); el.dispatchEvent(e); return e.defaultPrevented; });
 }, selector);
-const touchAction = page => page.evaluate(() => getComputedStyle(document.documentElement).touchAction);
+// The effective touch-action of an element (the page when no selector). A browser without touch-action support
+// (WebKit on Linux in CI; iOS Safari has it) drops the property, so there the app's declared rules are applied by
+// selector instead: the same rules, checked the other way.
+const TA = ([sel, chain]) => {
+  const one = el => {
+    if (CSS.supports('touch-action', 'pan-x pan-y')) return getComputedStyle(el).touchAction;
+    const text = document.getElementById('atokoreZoomGuardStyles')?.textContent || '';
+    let v = 'auto'; for (const m of text.matchAll(/([^{}]+)\{touch-action:([^}]+)\}/g)) if (el.matches(m[1])) v = m[2].trim();
+    return v;
+  };
+  const el = sel ? document.querySelector(sel) : document.documentElement;
+  if (!chain) return one(el);
+  const out = []; for (let e = el; e; e = e.parentElement) out.push(one(e)); return out;
+};
+const touchAction = (page, sel, chain = false) => page.evaluate(TA, [sel || null, chain]);
 
 test('by default: no double-tap zoom, no pinch on the app; the viewport is unchanged so the phone\'s own zoom still works', async ({ page }) => {
   await open(page, { [KEY]: baseState() });
@@ -25,7 +39,7 @@ test('by default: no double-tap zoom, no pinch on the app; the viewport is uncha
     expect(await pinch(page, sel), sel).toEqual([true, true, true]);
   // The controls also tell the browser "pan only" (scrolling kept, no pinch).
   for (const sel of ['#stockList [data-stock-id="1"]', '#stockList [data-stock-id="1"] .qty button', '.tabs', '#stockSearch', '[data-atk-view="row"]'])
-    expect(await page.locator(sel).first().evaluate(e => getComputedStyle(e).touchAction), sel).toBe('pan-x pan-y');
+    expect(await touchAction(page, sel), sel).toBe('pan-x pan-y');
   expect(await prefs(page)).toBe(null);                                     // nothing is written until a choice is made
   expect(page.__errors).toEqual([]);
 });
@@ -41,14 +55,14 @@ test('a pinch that starts on a photo shown for viewing still zooms (product phot
   for (const sel of ['#zz .atk-detail-photo', '#zz .atk-photo-preview', '#zz .receiptWhole img', '#zz .receiptWhole canvas', '#zz [data-atk-zoomable] span'])
     expect(await pinch(page, sel), sel).toEqual([false, false, false]);
   for (const sel of ['#zz .atk-detail-photo', '#zz .atk-photo-preview', '#zz .receiptWhole img'])
-    expect(await page.locator(sel).evaluate(e => getComputedStyle(e).touchAction), sel).not.toBe('pan-x pan-y');
+    expect(await touchAction(page, sel), sel).not.toBe('pan-x pan-y');
   expect(await pinch(page, '#zz .receiptWhole summary'), 'the summary row is not a photo').toEqual([true, true, true]);
   // The real place: a product photo at the top of the detail sheet, as product-photos-v30 puts it. No element from
   // the photo up to the page says "pan only", so the browser itself still lets a pinch start there.
   await page.locator('#stockList [data-stock-id="1"] .name').click();
   await page.evaluate(() => { const head = document.querySelector('#sheet [data-atk-detail-id]'); const img = document.createElement('img'); img.className = 'atk-detail-photo'; img.id = 'zzReal'; img.alt = ''; head.prepend(img); });
   expect(await pinch(page, '#zzReal')).toEqual([false, false, false]);
-  const chain = await page.evaluate(() => { const out = []; for (let e = document.getElementById('zzReal'); e; e = e.parentElement) out.push(getComputedStyle(e).touchAction); return out; });
+  const chain = await touchAction(page, '#zzReal', true);
   expect(chain.length).toBeGreaterThan(3);
   expect(chain.filter(v => /pan-x|pan-y|none/.test(v) && v !== 'manipulation')).toEqual([]);
 });
@@ -64,7 +78,7 @@ test('表示設定 → 画面の拡大: two clear choices; allowing brings pinch
   await allow.click();
   await expect(page.locator('html')).not.toHaveClass(/atk-zoom-guard/);
   expect(await touchAction(page)).toBe('auto');
-  expect(await page.evaluate(() => getComputedStyle(document.querySelector('.tabs')).touchAction)).toBe('auto');
+  expect(await touchAction(page, '.tabs')).toBe('auto');
   expect(await pinch(page, 'body')).toEqual([false, false, false]);
   await expect(page.getByRole('group', { name: '画面の拡大' }).getByRole('button', { name: /拡大できる/ })).toHaveAttribute('aria-pressed', 'true');
   expect(await prefs(page)).toEqual({ font: 'large', stockView: 'row', allowZoom: true });
@@ -78,7 +92,7 @@ test('表示設定 → 画面の拡大: two clear choices; allowing brings pinch
   expect(page.__errors).toEqual([]);
 });
 
-test('quick taps on ＋ and − each count (no tap is taken for a zoom); the list still scrolls', async ({ page }) => {
+test('quick taps on ＋ and − each count (no tap is taken for a zoom); the list still scrolls', async ({ page, browserName }) => {
   await page.setViewportSize({ width: 393, height: 600 });
   const s = baseState(); for (let i = 4; i <= 30; i++) s.items.push({ id: i, name: '確認用 ' + i, cat: '日用品', qty: 1, unit: '個', usage: 1 });
   await open(page, { [KEY]: s, [PREF]: { stockView: 'row' } });
@@ -91,7 +105,8 @@ test('quick taps on ＋ and − each count (no tap is taken for a zoom); the lis
   await minus.tap(); await minus.tap();
   await expect.poll(async () => (await stored(page)).items.find(x => x.id === 3).qty).toBe(before + 1);
   const y = await page.evaluate(() => scrollY);
-  await page.mouse.wheel(0, 600);
+  // Mobile WebKit in Playwright has no mouse wheel; there the page is scrolled by script (a touch pan cannot be made).
+  if (browserName === 'webkit') await page.evaluate(() => window.scrollBy(0, 600)); else await page.mouse.wheel(0, 600);
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(y);
   expect(page.__errors).toEqual([]);
 });
