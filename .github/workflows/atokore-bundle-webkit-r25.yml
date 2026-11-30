@@ -24,13 +24,18 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify only the stock-row UI files, their tests and this workflow differ from the CI-green 42e689b
+      - name: Verify the files that differ (cumulative from the CI-green 42e689b; round 26 from 4885f15)
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git merge-base --is-ancestor 42e689bdbffcb2babb0efaf46f8100570448ae2c HEAD
+          git merge-base --is-ancestor 4885f15e9d308259f158b63b8245f5d1fd103f49 HEAD
           actual="$(git diff --name-only 42e689bdbffcb2babb0efaf46f8100570448ae2c HEAD | LC_ALL=C sort)"
-          expected="$(printf '%s\n' '.github/workflows/atokore-bundle-webkit-r25.yml' 'atokore-live-v125/home-v43.js' 'atokore-live-v125/index.html' 'atokore-live-v125/polish-v44.js' 'atokore-live-v125/service-worker.js' 'atokore-live-v125/stock-badges-v51.js' 'atokore-live-v125/stock-levels-v51.css' 'tests/atokore-add-clarity-v18.test.cjs' 'tests/atokore-baby-focus-v17.test.cjs' 'tests/atokore-distinct-icons.test.cjs' 'tests/atokore-edit-after-add.test.cjs' 'tests/atokore-quick-add.test.cjs' 'tests/atokore-routine-catalog-v20.test.cjs' 'tests/e2e-v19/polish-v44.spec.cjs' 'tests/e2e-v19/speed-v51.spec.cjs' 'tests/e2e-v19/stock-cards-v28.spec.cjs' 'tests/e2e-v19/stock-views-v51.spec.cjs' | LC_ALL=C sort)"
+          expected="$(printf '%s\n' '.github/workflows/atokore-bundle-webkit-r25.yml' 'atokore-live-v125/display.js' 'atokore-live-v125/home-v43.js' 'atokore-live-v125/index.html' 'atokore-live-v125/polish-v44.js' 'atokore-live-v125/service-worker.js' 'atokore-live-v125/stock-badges-v51.js' 'atokore-live-v125/stock-levels-v51.css' 'atokore-live-v125/zoom-guard-v51.js' 'tests/atokore-add-clarity-v18.test.cjs' 'tests/atokore-baby-focus-v17.test.cjs' 'tests/atokore-distinct-icons.test.cjs' 'tests/atokore-edit-after-add.test.cjs' 'tests/atokore-quick-add.test.cjs' 'tests/atokore-routine-catalog-v20.test.cjs' 'tests/e2e-v19/polish-v44.spec.cjs' 'tests/e2e-v19/speed-v51.spec.cjs' 'tests/e2e-v19/stock-cards-v28.spec.cjs' 'tests/e2e-v19/stock-views-v51.spec.cjs' 'tests/e2e-v19/zoom-guard-v51.spec.cjs' | LC_ALL=C sort)"
           test "$actual" = "$expected"
+          # 第26回 (zoom guard): only these files may differ from the round-25 head 4885f15.
+          actual26="$(git diff --name-only 4885f15e9d308259f158b63b8245f5d1fd103f49 HEAD | LC_ALL=C sort)"
+          expected26="$(printf '%s\n' '.github/workflows/atokore-bundle-webkit-r25.yml' 'atokore-live-v125/display.js' 'atokore-live-v125/index.html' 'atokore-live-v125/service-worker.js' 'atokore-live-v125/zoom-guard-v51.js' 'tests/atokore-add-clarity-v18.test.cjs' 'tests/atokore-baby-focus-v17.test.cjs' 'tests/atokore-distinct-icons.test.cjs' 'tests/atokore-edit-after-add.test.cjs' 'tests/atokore-quick-add.test.cjs' 'tests/atokore-routine-catalog-v20.test.cjs' 'tests/e2e-v19/zoom-guard-v51.spec.cjs' | LC_ALL=C sort)"
+          test "$actual26" = "$expected26"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
