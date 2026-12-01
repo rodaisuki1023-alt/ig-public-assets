@@ -9,6 +9,8 @@ const MAX_CHILDREN=4,MAX_ROWS=30,MAX_NAME=40,DAYS=['日','月','火','水','木'
 const isDay=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(Date.parse(s+'T00:00:00Z')).toISOString().slice(0,10)===s;
 const addDays=(s,n)=>new Date(Date.parse(s+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
 const weekday=s=>new Date(Date.parse(s+'T00:00:00Z')).getUTCDay();
+// 第38回: 12/5, not 12/05 (the old form only dropped the month's leading zero).
+const md=s=>isDay(s)?Number(s.slice(5,7))+'/'+Number(s.slice(8,10)):'';
 const name=x=>typeof x==='string'&&x.trim().length>0&&x.length<=MAX_NAME;
 const rows=a=>Array.isArray(a)&&a.length<=MAX_ROWS&&a.every(r=>r&&typeof r.id==='string'&&r.id.length<=60&&name(r.name));
 
@@ -34,10 +36,12 @@ function dayList(state,date){
   return {childId:c.id,child:c.name,rows:[...out.values()]};
  });
 }
-/** Monday-to-Friday table for printing: one table per child, a mark where the item is needed. */
-function weekTable(state,monday){
+/** The days a 園 week holds: Monday to Friday, plus Saturday with {saturday:true} (第38回: 土曜保育). Never Sunday. */
+const schoolDays=opts=>opts&&opts.saturday===true?[1,2,3,4,5,6]:[1,2,3,4,5];
+/** Week table for printing (月〜金, or 月〜土 with {saturday:true}): one table per child, a mark where the item is needed. */
+function weekTable(state,monday,opts){
  if(!valid(state)||!isDay(monday)||weekday(monday)!==1)return [];
- const dates=[0,1,2,3,4].map(i=>addDays(monday,i));
+ const dates=schoolDays(opts).map(d=>addDays(monday,d-1));
  const per=dates.map(dt=>dayList(state,dt));
  return state.children.map((c,ci)=>{
   const names=[];for(const day of per)for(const r of day[ci].rows)if(!names.includes(r.name))names.push(r.name);
@@ -46,20 +50,21 @@ function weekTable(state,monday){
 }
 /** Plain text to paste into a memo or a message. */
 function toText(list,date){
- const head=isDay(date)?date.slice(5).replace('-','/').replace(/^0/,'')+'（'+DAYS[weekday(date)]+'）の持ち物':'持ち物';
+ const head=isDay(date)?md(date)+'（'+DAYS[weekday(date)]+'）の持ち物':'持ち物';
  const body=list.map(c=>(list.length>1?'【'+c.child+'】\n':'')+(c.rows.length?c.rows.map(r=>'□ '+r.name).join('\n'):'（なし）')).join('\n');
  return head+'\n'+body;
 }
-/** Next weekday (Mon-Fri) after `date` that is not in `off` (days the 園 is closed or the child stays home). */
-function nextSchoolDay(date,off=[]){
+/** Next school day after `date` (Mon-Fri, or Mon-Sat with {saturday:true}) that is not in `off` (days the 園 is closed or
+ * the child stays home). */
+function nextSchoolDay(date,off=[],opts){
  if(!isDay(date))return null;
- const skip=new Set(off.filter(isDay));
- for(let i=1;i<=31;i++){const dt=addDays(date,i),w=weekday(dt);if(w>=1&&w<=5&&!skip.has(dt))return dt}
+ const skip=new Set((off||[]).filter(isDay)),days=new Set(schoolDays(opts));
+ for(let i=1;i<=31;i++){const dt=addDays(date,i),w=weekday(dt);if(days.has(w)&&!skip.has(dt))return dt}
  return null;
 }
 /** Monday of the week of `date` (Sunday counts to the week that follows, as a 園 week starts on Monday). */
 function mondayOf(date){if(!isDay(date))return null;const w=weekday(date);return addDays(date,w===0?1:1-w)}
-const api=Object.freeze({valid,dayList,weekTable,toText,nextSchoolDay,mondayOf,isDay,addDays,DAYS,MAX_CHILDREN,MAX_ROWS,MAX_NAME});
+const api=Object.freeze({valid,dayList,weekTable,toText,nextSchoolDay,mondayOf,schoolDays,md,isDay,addDays,DAYS,MAX_CHILDREN,MAX_ROWS,MAX_NAME});
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 root.AtokoreDaycareList=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

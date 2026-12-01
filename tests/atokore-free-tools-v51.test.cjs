@@ -124,3 +124,21 @@ test('draft pages: out of search, send nothing, no notification or payment code,
  for(const p of [...pages,...scripts])assert.doesNotMatch(read(p),/setItem\(['"]atokore(PreviewTrial|Prep|TrialV4)/,p);
  assert.doesNotMatch(read(pages[3]),/setItem\('atokoreToolsDaycareV2'/);
 });
+
+// 第38回: Saturday care (土曜保育). Off by default (Mon-Fri as before); on, Saturday joins the week table and the
+// next school day. Sunday never does.
+test('packing list (第38回): Saturday joins the week table and the next school day only when switched on',()=>{
+ const s=state();s.week.a[6]=[{id:'7',name:'土曜の着替え'}];
+ assert.deepEqual(L.weekTable(s,'2026-11-30')[0].dates.length,5,'off: Mon-Fri as before');
+ const t=L.weekTable(s,'2026-11-30',{saturday:true});
+ assert.deepEqual(t[0].dates,['2026-11-30','2026-12-01','2026-12-02','2026-12-03','2026-12-04','2026-12-05']);
+ assert.deepEqual(t[0].rows.find(r=>r.name==='土曜の着替え').on,[false,false,false,false,false,true]);
+ assert.deepEqual(t[1].rows.map(r=>r.on.length),[6]);
+ assert.equal(L.nextSchoolDay('2026-12-04'),'2026-12-07');                        // Friday -> Monday (off)
+ assert.equal(L.nextSchoolDay('2026-12-04',[],{saturday:true}),'2026-12-05');     // Friday -> Saturday (on)
+ assert.equal(L.nextSchoolDay('2026-12-05',[],{saturday:true}),'2026-12-07');     // Saturday -> Monday, never Sunday
+ assert.equal(L.nextSchoolDay('2026-12-04',['2026-12-05'],{saturday:true}),'2026-12-07');   // a Saturday off is skipped
+ assert.equal(L.mondayOf('2026-12-05'),'2026-11-30');                             // Saturday belongs to its own week
+ assert.deepEqual(L.dayList(s,'2026-12-05')[0].rows,[{name:'土曜の着替え',why:['土曜']}]);
+ assert.equal(L.toText(L.dayList(s,'2026-12-05').slice(0,1),'2026-12-05'),'12/5（土）の持ち物\n□ 土曜の着替え');
+});

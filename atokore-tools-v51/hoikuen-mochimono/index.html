@@ -65,6 +65,15 @@ nav.more a{color:var(--accent);font-weight:700}
 nav.more a{display:inline-block;padding:12px 0;line-height:1.35}
 main p a,main li a{padding:calc((44px - 1em) / 2) 0}
 ul.items label.check{display:flex;align-items:center;gap:10px;flex:1;min-height:44px;cursor:pointer}
+/* 第38回 (owner's decision): the weekday tabs 毎日・月〜土 (7) always sit on ONE row, all visible at once: no sideways
+   scrolling, no second row, each at least 44×44. 7 × 44px = 308px. The row reaches into the card's side padding (to 3px
+   from the card's edge) and the gap shrinks with the width (1-6px). Below 360px the weekday card itself spans the
+   screen (no side margin, border or rounding), so at 320px the row has 314px: 308px of tabs and 1px gaps. */
+#dayTabs{flex-wrap:nowrap;overflow:visible;margin:0 -11px;gap:clamp(1px,calc((100% - 308px) / 6),6px)}
+#dayTabs button{flex:1 1 0;min-width:44px;padding:8px 0;white-space:nowrap}
+@media (max-width:359.98px){section#weekCard{margin-left:-16px;margin-right:-16px;border-left:0;border-right:0;border-radius:0}}
+label.sat{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:700;margin:8px 0 0;cursor:pointer}
+label.sat input{width:24px;height:24px;flex:none}
 </style>
 </head>
 <body>
@@ -83,12 +92,13 @@ ul.items label.check{display:flex;align-items:center;gap:10px;flex:1;min-height:
 <p class="note">本名でなくてかまいません。最大4人です。2人目からは、1人目のリストを写して始めます。</p>
 </section>
 
-<section class="no-print" aria-labelledby="sWeek">
+<section class="no-print" aria-labelledby="sWeek" id="weekCard">
 <h2 id="sWeek">2. 曜日ごとの持ち物</h2>
 <div class="tabs" role="tablist" aria-label="曜日を選ぶ" id="dayTabs"></div>
+<div id="satBox" hidden><label class="sat"><input type="checkbox" id="satOn">この子は土曜も登園する</label><p class="note" id="satNote"></p></div>
 <ul class="items" id="dayItems"></ul>
 <div class="row"><input type="text" id="dayNew" maxlength="40" placeholder="持ち物を追加" aria-label="持ち物を追加"><button type="button" id="dayAdd">追加</button></div>
-<p class="note" id="dayHint">「毎日」に入れた物は、月〜金のすべてに入ります。<span class="example">例</span>の付いた項目は一般的な例です。持ち物は園によって違うので、園からの案内に合わせて直してください。</p>
+<p class="note" id="dayHint">「毎日」に入れた物は、月〜金のすべてに入ります（土曜も登園する子は土曜にも）。<span class="example">例</span>の付いた項目は一般的な例です。持ち物は園によって違うので、園からの案内に合わせて直してください。</p>
 </section>
 
 <section class="no-print" aria-labelledby="sEvent">
@@ -111,7 +121,7 @@ ul.items label.check{display:flex;align-items:center;gap:10px;flex:1;min-height:
 </section>
 
 <section aria-labelledby="sTable" id="tableSection">
-<h2 id="sTable">5. 1週間の表（月〜金）</h2>
+<h2 id="sTable">5. 1週間の表（<span id="wkDays">月〜金</span>）</h2>
 <div class="row no-print"><button type="button" class="ghost" id="wkPrev" aria-label="前の週">前の週</button><span id="wkLabel"></span><button type="button" class="ghost" id="wkNext" aria-label="次の週">次の週</button></div>
 <div id="weekOut"></div>
 <div class="row no-print"><button type="button" id="printWeek">1週間の表を印刷</button></div>
@@ -120,7 +130,7 @@ ul.items label.check{display:flex;align-items:center;gap:10px;flex:1;min-height:
 <section class="no-print" aria-labelledby="sHow">
 <h2 id="sHow">使い方と注意</h2>
 <ol style="padding-left:1.2em;margin:4px 0">
- <li>子どもごとに、「毎日」と曜日ごとの持ち物を入れます。</li>
+ <li>子どもごとに、「毎日」と曜日ごとの持ち物を入れます。土曜保育がある子は、「土」で「この子は土曜も登園する」にします。</li>
  <li>遠足やプールの日は、行事として追加分を入れます。</li>
  <li>日付を選ぶと、その日のリストができます。印刷・PDF保存（印刷画面から）・テキストのコピーができます。</li>
 </ol>
@@ -131,6 +141,7 @@ ul.items label.check{display:flex;align-items:center;gap:10px;flex:1;min-height:
 <h2 id="sFaq">よくある質問</h2>
 <p><b>このリストで持ち物は全部そろいますか？</b><br>いいえ。入っている例は一般的なものです。持ち物は園によって違うので、園の案内に合わせて追加・削除してください。</p>
 <p><b>入園準備の持ち物リストにも使えますか？</b><br>使えます。園のしおりや説明会でもらった一覧を、「毎日」や曜日ごとの持ち物として入れてください。名前付けや、サイズ・枚数の指定は園によって違うので、園の案内を優先してください。</p>
+<p><b>土曜保育がある場合は？</b><br>「2. 曜日ごとの持ち物」の「土」で、「この子は土曜も登園する」をオンにします。子どもごとに設定でき、オンにすると「毎日」の持ち物が土曜にも入り、1週間の表が月〜土になります。土曜に登園しない子は、これまでどおり月〜金です。</p>
 <p><b>きょうだいで通っている場合は？</b><br>「子どもを追加」で4人まで分けて作れます。その日のリストと1週間の表は、子どもごとに分かれて印刷されます。</p>
 <p><b>入力した内容は送信されますか？</b><br>送信しません。保存も計算も、この端末の中だけです。</p>
 <p><b>スマホで印刷できますか？</b><br>「印刷」を押すと、端末の印刷画面が開きます。プリンターがなくても、印刷画面からPDFとして保存できる端末があります。</p>
@@ -163,7 +174,8 @@ const okName=x=>typeof x==='string'&&x.trim().length>0&&x.length<=L.MAX_NAME;
 const okRows=a=>Array.isArray(a)&&a.length<=L.MAX_ROWS&&a.every(r=>r&&okName(r.n)&&typeof r.ex==='boolean');
 function validModel(m){
  if(!m||m.v!==1||!Array.isArray(m.children)||m.children.length<1||m.children.length>L.MAX_CHILDREN||!Array.isArray(m.events)||m.events.length>60)return false;
- if(!m.children.every(c=>c&&typeof c.id==='string'&&okName(c.name)&&okRows(c.daily)&&c.byDay&&typeof c.byDay==='object'&&Object.entries(c.byDay).every(([d,r])=>/^[1-5]$/.test(d)&&okRows(r))))return false;
+ // 第38回: 土 (6) and the per-child Saturday switch `sat` (absent in saves from before: off). Sunday is never a key.
+ if(!m.children.every(c=>c&&typeof c.id==='string'&&okName(c.name)&&okRows(c.daily)&&(c.sat===undefined||typeof c.sat==='boolean')&&c.byDay&&typeof c.byDay==='object'&&Object.entries(c.byDay).every(([d,r])=>/^[1-6]$/.test(d)&&okRows(r))))return false;
  const ids=new Set(m.children.map(c=>c.id));
  return m.events.every(e=>e&&typeof e.id==='string'&&L.isDay(e.date)&&okName(e.label)&&Array.isArray(e.kids)&&e.kids.every(k=>ids.has(k))&&okRows(e.rows));
 }
@@ -175,13 +187,15 @@ function say(text,err){const el=$('dayStatus');el.textContent=text;el.classList.
 function state(){
  const s={v:1,children:model.children.map(c=>({id:c.id,name:c.name})),week:{},events:{}};
  model.children.forEach(c=>{
-  const w={};for(const d of [1,2,3,4,5]){const rows=[...c.daily,...(c.byDay[d]||[])].map((r,i)=>({id:'r'+d+'-'+i,name:r.n}));if(rows.length)w[d]=rows.slice(0,L.MAX_ROWS)}
+  const w={};for(const d of L.schoolDays({saturday:c.sat===true})){const rows=[...c.daily,...(c.byDay[d]||[])].map((r,i)=>({id:'r'+d+'-'+i,name:r.n}));if(rows.length)w[d]=rows.slice(0,L.MAX_ROWS)}
   s.week[c.id]=w;s.events[c.id]={};
  });
  for(const e of model.events)for(const k of e.kids){const prev=s.events[k][e.date];const rows=e.rows.map((r,i)=>({id:'e'+e.id+'-'+i,name:r.n}));
   s.events[k][e.date]=prev?{label:prev.label+'・'+e.label,rows:[...prev.rows,...rows].slice(0,L.MAX_ROWS)}:{label:e.label,rows}}
  return s;
 }
+const anySat=()=>model.children.some(c=>c.sat===true);
+const nextDay=from=>L.nextSchoolDay(from,[],{saturday:anySat()});
 function button(text,cls,on){const b=document.createElement('button');b.type='button';if(cls)b.className=cls;b.textContent=text;b.addEventListener('click',on);return b}
 function paintKids(){
  const t=$('kidTabs');t.replaceChildren();
@@ -190,8 +204,11 @@ function paintKids(){
 }
 function paintDays(){
  const t=$('dayTabs');t.replaceChildren();
- for(const d of ['daily',1,2,3,4,5]){const b=button(d==='daily'?'毎日':L.DAYS[d],'ghost',()=>{day=d;paint()});b.setAttribute('role','tab');b.setAttribute('aria-selected',String(d===day));t.append(b)}
- const c=model.children[kid],list=day==='daily'?c.daily:(c.byDay[day]||(c.byDay[day]=[]));
+ for(const d of ['daily',1,2,3,4,5,6]){const b=button(d==='daily'?'毎日':L.DAYS[d],'ghost',()=>{day=d;paint()});b.setAttribute('role','tab');b.setAttribute('aria-selected',String(d===day));t.append(b)}
+ const c=model.children[kid];
+ $('satBox').hidden=day!==6;$('satOn').checked=c.sat===true;
+ $('satNote').textContent=c.sat===true?'「毎日」の持ち物と、ここに入れた物が、土曜のリストに入ります。':c.name+'は土曜に登園しない設定です。土曜保育がある場合は、上をオンにしてください。';
+ const list=day==='daily'?c.daily:(c.byDay[day]||(c.byDay[day]=[]));
  const ul=$('dayItems');ul.replaceChildren();
  list.forEach((r,i)=>{const li=document.createElement('li'),nm=document.createElement('span');nm.className='name';nm.textContent=r.n;
   if(r.ex){const e=document.createElement('span');e.className='example';e.textContent='例';nm.append(e)}
@@ -202,34 +219,34 @@ function paintEvents(){
  const ul=$('evList');ul.replaceChildren();
  model.events.slice().sort((a,b)=>a.date<b.date?-1:1).forEach(e=>{
   const li=document.createElement('li'),nm=document.createElement('span');nm.className='name';
-  nm.textContent=e.date.slice(5).replace('-','/')+' '+e.label+'：'+e.rows.map(r=>r.n).join('、')+'（'+e.kids.map(k=>model.children.find(c=>c.id===k)?.name).filter(Boolean).join('・')+'）';
+  nm.textContent=L.md(e.date)+' '+e.label+'：'+e.rows.map(r=>r.n).join('、')+'（'+e.kids.map(k=>model.children.find(c=>c.id===k)?.name).filter(Boolean).join('・')+'）';
   li.append(nm,button('削除','ghost',()=>{model.events=model.events.filter(x=>x!==e);save();paint()}));li.lastChild.setAttribute('aria-label',e.label+'を削除');ul.append(li)});
 }
 function paintDay(){
  const date=$('outDate').value,out=$('dayOut');out.replaceChildren();
  if(!L.isDay(date)){out.textContent='日付を選んでください。';return}
  const w=new Date(date+'T00:00:00Z').getUTCDay();
- const h=document.createElement('h3');h.textContent=date.slice(5).replace('-','/').replace(/^0/,'')+'（'+L.DAYS[w]+'）の持ち物';out.append(h);
- if(w===0||w===6){const p=document.createElement('p');p.className='note';p.textContent='土日は、行事として入れた持ち物だけを表示します。';out.append(p)}
- for(const c of L.dayList(state(),date)){
+ const h=document.createElement('h3');h.textContent=L.md(date)+'（'+L.DAYS[w]+'）の持ち物';out.append(h);
+ if(w===0||(w===6&&!anySat())){const p=document.createElement('p');p.className='note';p.textContent=(w===0?'日曜':'土曜')+'は、行事として入れた持ち物だけを表示します。'+(w===6?'土曜保育がある子は、「2. 曜日ごとの持ち物」の「土」で設定できます。':'');out.append(p)}
+ for(const [ci,c] of L.dayList(state(),date).entries()){const offSat=w===6&&model.children[ci].sat!==true;
   if(model.children.length>1){const h4=document.createElement('h3');h4.textContent=c.child;out.append(h4)}
   const ul=document.createElement('ul');ul.className='items';
   // 第35回: the whole row is the label, so the tap area is the row (44px or more), not the 24px box.
   for(const r of c.rows){const li=document.createElement('li'),lab=document.createElement('label'),cb=document.createElement('input'),nm=document.createElement('span'),why=document.createElement('span');
    cb.type='checkbox';cb.setAttribute('aria-label',r.name+'を準備済みにする');nm.className='name';nm.textContent=r.name;why.className='why';why.textContent=r.why.join('・');lab.className='check';lab.append(cb,nm,why);li.append(lab);ul.append(li)}
-  if(!c.rows.length){const li=document.createElement('li');li.textContent='この日の持ち物はありません';ul.append(li)}
+  if(!c.rows.length){const li=document.createElement('li');li.textContent=offSat&&anySat()?'土曜に登園しない設定です':'この日の持ち物はありません';ul.append(li)}
   out.append(ul);
  }
 }
 function paintWeek(){
  const out=$('weekOut');out.replaceChildren();
- const mon=weekMonday||(weekMonday=L.mondayOf(L.nextSchoolDay(L.addDays(today(),-1))));   // the week of today, or the coming week on a weekend
- $('wkLabel').textContent=mon.slice(5).replace('-','/').replace(/^0/,'')+'からの週';
- for(const c of L.weekTable(state(),mon)){
+ const mon=weekMonday||(weekMonday=L.mondayOf(nextDay(L.addDays(today(),-1))));   // the week of today, or the coming week on a weekend
+ $('wkLabel').textContent=L.md(mon)+'からの週';$('wkDays').textContent=anySat()?'月〜土':'月〜金';
+ for(const c of L.weekTable(state(),mon,{saturday:anySat()})){
   if(model.children.length>1){const h=document.createElement('h3');h.textContent=c.child;out.append(h)}
   const t=document.createElement('table');t.className='week';const head=document.createElement('tr');
   const th0=document.createElement('th');th0.textContent='持ち物';head.append(th0);
-  c.dates.forEach((d,i)=>{const th=document.createElement('th');th.textContent=L.DAYS[i+1]+' '+d.slice(8).replace(/^0/,'');head.append(th)});t.append(head);
+  c.dates.forEach((d,i)=>{const th=document.createElement('th');th.textContent=L.DAYS[i+1]+' '+Number(d.slice(8));head.append(th)});t.append(head);
   for(const r of c.rows){const tr=document.createElement('tr'),td=document.createElement('td');td.textContent=r.name;tr.append(td);
    r.on.forEach(on=>{const x=document.createElement('td');x.textContent=on?'□':'';x.setAttribute('aria-label',on?'持っていく':'なし');tr.append(x)});t.append(tr)}
   out.append(t);
@@ -237,17 +254,19 @@ function paintWeek(){
 }
 function paint(){paintKids();paintDays();paintEvents();paintDay();paintWeek();if(status)say(status,true)}
 $('kidAdd').addEventListener('click',()=>{const v=$('kidName').value.trim().slice(0,20);if(!v)return say('呼び名を入れてください。',true);if(model.children.length>=L.MAX_CHILDREN)return;
- const first=model.children[0];model.children.push({id:uid('c'),name:v,daily:first.daily.map(r=>({...r})),byDay:Object.fromEntries(Object.entries(first.byDay).map(([d,r])=>[d,r.map(x=>({...x}))]))});
+ const first=model.children[0];model.children.push({id:uid('c'),name:v,sat:false,daily:first.daily.map(r=>({...r})),byDay:Object.fromEntries(Object.entries(first.byDay).map(([d,r])=>[d,r.map(x=>({...x}))]))});
  kid=model.children.length-1;$('kidName').value='';save();paint()});
 $('kidRename').addEventListener('click',()=>{const v=$('kidName').value.trim().slice(0,20);if(!v)return say('新しい呼び名を上の欄に入れてから押してください。',true);model.children[kid].name=v;$('kidName').value='';save();paint()});
 $('kidDel').addEventListener('click',()=>{if(model.children.length<2)return;const gone=model.children[kid].id;model.children.splice(kid,1);
  model.events=model.events.map(e=>({...e,kids:e.kids.filter(k=>k!==gone)})).filter(e=>e.kids.length);kid=0;save();paint()});
-function addTo(list,text){
+// 第38回: `daily` (when adding to a weekday) refuses a name already in 毎日, as 毎日 already covers that day.
+function addTo(list,text,daily){
  const names=text.split(/[、,，\n]/).map(s=>s.trim().slice(0,L.MAX_NAME)).filter(Boolean);let added=0;
- for(const n of names){if(list.length>=L.MAX_ROWS){say('1つの曜日に入れられるのは'+L.MAX_ROWS+'件までです。',true);break}if(list.some(r=>r.n===n)){say('「'+n+'」はもう入っています。',false);continue}list.push({n,ex:false});added++}
+ for(const n of names){if(list.length>=L.MAX_ROWS){say('1つの曜日に入れられるのは'+L.MAX_ROWS+'件までです。',true);break}if(list.some(r=>r.n===n)){say('「'+n+'」はもう入っています。',false);continue}
+  if(daily&&daily.some(r=>r.n===n)){say('「'+n+'」は「毎日」に入っています。'+(day===6?'土曜も登園する子は、土曜にも入ります。':'この曜日にも入ります。'),false);continue}list.push({n,ex:false});added++}
  return added;
 }
-$('dayAdd').addEventListener('click',()=>{const c=model.children[kid],list=day==='daily'?c.daily:(c.byDay[day]||(c.byDay[day]=[]));if(addTo(list,$('dayNew').value)){$('dayNew').value='';save();paint()}});
+$('dayAdd').addEventListener('click',()=>{const c=model.children[kid],list=day==='daily'?c.daily:(c.byDay[day]||(c.byDay[day]=[]));if(addTo(list,$('dayNew').value,day==='daily'?null:c.daily)){$('dayNew').value='';save();paint()}});
 $('dayNew').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('dayAdd').click()}});
 document.querySelectorAll('[data-preset]').forEach(b=>b.addEventListener('click',()=>{const p=b.dataset.preset;$('evLabel').value=p;$('evItems').value=PRESETS[p].join('、')}));
 $('evAdd').addEventListener('click',()=>{
@@ -257,7 +276,8 @@ $('evAdd').addEventListener('click',()=>{
  if(model.events.length>=60)return say('行事は60件までです。過ぎた行事を削除してください。',true);
  model.events.push({id:uid('e'),date,label,kids:[model.children[kid].id],rows});$('evLabel').value='';$('evItems').value='';save();say(model.children[kid].name+'の行事を追加しました。');paint()});
 $('outDate').addEventListener('change',paintDay);
-$('outNext').addEventListener('click',()=>{$('outDate').value=L.nextSchoolDay(today());paintDay()});
+$('outNext').addEventListener('click',()=>{$('outDate').value=nextDay(today());paintDay()});
+$('satOn').addEventListener('change',()=>{model.children[kid].sat=$('satOn').checked;weekMonday=null;save();paint()});
 $('wkPrev').addEventListener('click',()=>{weekMonday=L.addDays(weekMonday,-7);paintWeek()});
 $('wkNext').addEventListener('click',()=>{weekMonday=L.addDays(weekMonday,7);paintWeek()});
 // Printing the day hides the week table and vice versa, so one sheet holds one list.
@@ -272,7 +292,7 @@ $('copyDay').addEventListener('click',async()=>{
  catch(_){const ta=document.createElement('textarea');ta.value=text;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0';document.body.append(ta);ta.select();
   let ok=false;try{ok=document.execCommand('copy')}catch(_){}ta.remove();say(ok?'コピーしました。':'コピーできませんでした。リストを長押しして選んでください。',!ok)}
 });
-$('outDate').value=L.nextSchoolDay(today());$('evDate').value=$('outDate').value;
+$('outDate').value=nextDay(today());$('evDate').value=$('outDate').value;
 paint();
 })();
 </script>

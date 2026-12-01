@@ -71,14 +71,15 @@ function fromTool(){
  if(!m||!Array.isArray(m.children)||!m.children.length)return null;
  const week={},events={};
  for(const c of m.children){week[c.id]={};events[c.id]={};
-  for(const d of [1,2,3,4,5])week[c.id][d]=[...(c.daily||[]),...((c.byDay||{})[d]||[])].map(r=>({name:String(r.n).slice(0,40)})).slice(0,30)}
+  // 第38回: a child with Saturday care (sat:true) also has Saturday (毎日 + 土); others Mon-Fri as before.
+  for(const d of L.schoolDays({saturday:c.sat===true}))week[c.id][d]=[...(c.daily||[]),...((c.byDay||{})[d]||[])].map(r=>({name:String(r.n).slice(0,40)})).slice(0,30)}
  for(const e of m.events||[])for(const k of e.kids||[])if(events[k]&&V.isDay(e.date))events[k][e.date]={label:String(e.label).slice(0,40),rows:(e.rows||[]).map(r=>({name:String(r.n).slice(0,40)})).slice(0,30)};
- return {children:m.children.map(c=>({id:String(c.id),name:String(c.name).slice(0,20)})),week,events,stocks:[],buys:[],off:[],done:{},source:'持ち物リストのツール'};
+ return {children:m.children.map(c=>({id:String(c.id),name:String(c.name).slice(0,20)})),week,events,saturday:m.children.some(c=>c.sat===true),stocks:[],buys:[],off:[],done:{},source:'持ち物リストのツール'};
 }
 let model=rec.junbi;
 function persist(){rec.junbi=model;S.save()}
-function target(){const v=$('target').value;return V.isDay(v)?v:L.nextSchoolDay(S.today(),model?.off||[])}
-const md=d=>d.slice(5).replace('-','/').replace(/^0/,'')+'（'+L.DAYS[new Date(d+'T00:00:00Z').getUTCDay()]+'）';
+function target(){const v=$('target').value;return V.isDay(v)?v:L.nextSchoolDay(S.today(),model?.off||[],{saturday:model?.saturday===true})}
+const md=d=>L.md(d)+'（'+L.DAYS[new Date(d+'T00:00:00Z').getUTCDay()]+'）';
 function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 function btn(text,cls,on){const b=el('button',text,cls);b.type='button';b.addEventListener('click',on);return b}
 function paint(){

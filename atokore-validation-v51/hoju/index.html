@@ -46,7 +46,7 @@ S.opened('hoju');
 const uid=()=>'i-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,6);
 let model=rec.hoju&&Array.isArray(rec.hoju.items)&&rec.hoju.state&&Array.isArray(rec.hoju.buys)?rec.hoju:{items:[],state:{snoozed:{},muted:{},added:{}},buys:[]};
 const persist=()=>{rec.hoju=model;S.save()};
-const md=d=>d.slice(5).replace('-','/').replace(/^0/,'');
+const md=d=>Number(d.slice(5,7))+'/'+Number(d.slice(8,10));   // 第38回: 12/5, not 12/05
 function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 function btn(text,cls,on){const b=el('button',text,cls);b.type='button';b.addEventListener('click',on);return b}
 function paint(){

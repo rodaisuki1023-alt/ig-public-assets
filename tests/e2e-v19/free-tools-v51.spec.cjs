@@ -417,3 +417,104 @@ test('14-day record (第35回): a reason with several lines is kept whole in the
   expect(text).toContain('/ 回答日=2026-12-15 / 理由="朝が忙しい\\n2行目 / 出力日:2026-12-31"');
   expect(text).toMatch(/今日:14日目 \/ 出力日:2026-12-15$/m);
 });
+
+// 第38回 (owner's decision): the weekday tabs are 毎日・月・火・水・木・金・土, always on ONE row, all visible at once,
+// no sideways scrolling and no second row, each at least 44×44, text whole, no overlap; a tap on each one selects it.
+test('weekday tabs (第38回): 7 tabs on one row at 320–430px, 44px, whole text, no overlap, no scrolling; each tap selects it', async ({ page }) => {
+  const NAMES = ['毎日', '月', '火', '水', '木', '金', '土'];
+  for (const font of [null, '"IPAGothic"']) for (const width of [320, 375, 393, 430]) {
+    await page.setViewportSize({ width, height: 800 });
+    await visit(page, PACK);
+    if (font) await page.addStyleTag({ content: 'body{font-family:' + font + '!important}' });
+    const at = width + 'px ' + (font || 'default');
+    await page.locator('#dayTabs').scrollIntoViewIfNeeded();
+    const m = await page.evaluate(() => { const row = document.getElementById('dayTabs'); const tabs = [...row.querySelectorAll('[role=tab]')];
+      return { names: tabs.map(t => t.textContent), rowScroll: row.scrollWidth - row.clientWidth, overflow: document.documentElement.scrollWidth - innerWidth,
+        boxes: tabs.map(t => { const r = t.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, w: r.width, h: r.height, clipped: t.scrollWidth > t.clientWidth + 0.5 }; }) }; });
+    expect(m.names, at).toEqual(NAMES);
+    expect(m.rowScroll, at + ' row scrolls').toBeLessThanOrEqual(0.5); expect(m.overflow, at + ' page overflow').toBe(0);
+    const top = m.boxes[0].t;
+    for (const [i, b] of m.boxes.entries()) {
+      expect(Math.abs(b.t - top), at + ' ' + NAMES[i] + ' on the same row').toBeLessThan(0.5);
+      expect(b.w, at + ' ' + NAMES[i] + ' width').toBeGreaterThanOrEqual(43.5); expect(b.h, at + ' ' + NAMES[i] + ' height').toBeGreaterThanOrEqual(43.5);
+      expect(b.l, at + ' ' + NAMES[i] + ' on screen').toBeGreaterThanOrEqual(0); expect(b.r, at + ' ' + NAMES[i] + ' on screen').toBeLessThanOrEqual(width);
+      expect(b.clipped, at + ' ' + NAMES[i] + ' text whole').toBe(false);
+      if (i) expect(b.l, at + ' ' + NAMES[i] + ' does not overlap ' + NAMES[i - 1]).toBeGreaterThanOrEqual(m.boxes[i - 1].r - 0.01);
+    }
+    for (const [i, n] of NAMES.entries()) {                         // a real tap at the centre of each tab
+      const b = m.boxes[i]; await page.mouse.click(b.l + b.w / 2, b.t + b.h / 2);
+      await expect(page.getByRole('tab', { name: n, exact: true }), at + ' tap ' + n).toHaveAttribute('aria-selected', 'true');
+    }
+  }
+});
+
+// 第38回: 土曜保育. Off by default (月〜金 as before); per child; Saturday list, duplicates with 毎日 refused, next school
+// day, Saturday events, the 月〜土 table, print, copy, saved and restored.
+test('Saturday care (第38回): per-child switch, Saturday list, no duplicate of 毎日, next school day, events, 月〜土 table, print, copy, restore', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+09:00'));            // a Friday (JST and UTC)
+  await visit(page, PACK);
+  await expect(page.locator('#outDate')).toHaveValue('2026-12-07');                 // off: Friday -> Monday
+  await expect(page.locator('#weekOut th')).toHaveCount(6);                          // 持ち物 + 月〜金
+  await page.getByRole('tab', { name: '土', exact: true }).click();
+  const sat = page.getByRole('checkbox', { name: 'この子は土曜も登園する' });
+  await expect(sat).not.toBeChecked(); await expect(page.locator('#satNote')).toContainText('登園しない設定');
+  await sat.check();
+  await expect(page.locator('#sTable')).toContainText('月〜土'); await expect(page.locator('#weekOut th')).toHaveCount(7);
+  await page.fill('#dayNew', '土曜の着替え'); await page.click('#dayAdd');
+  await page.fill('#dayNew', 'おむつ'); await page.click('#dayAdd');                 // already in 毎日
+  await expect(page.locator('#dayStatus')).toContainText('「毎日」に入っています');
+  await expect(page.locator('#dayItems li')).toHaveCount(1);
+  await page.click('#outNext'); await expect(page.locator('#outDate')).toHaveValue('2026-12-05');   // on: Friday -> Saturday
+  await expect(page.locator('#dayOut h3').first()).toContainText('12/5（土）');
+  await expect(page.locator('#dayOut')).toContainText('土曜の着替え'); await expect(page.locator('#dayOut')).toContainText('おむつ');
+  // A second child starts from the first child's lists but not from the Saturday switch (既定は月〜金).
+  await page.fill('#kidName', '下の子'); await page.click('#kidAdd');
+  await page.getByRole('tab', { name: '土', exact: true }).click(); await expect(sat).not.toBeChecked();
+  const lists = page.locator('#dayOut ul.items');
+  await expect(lists.nth(1)).toContainText('土曜に登園しない設定'); await expect(lists.nth(1)).not.toContainText('土曜の着替え');
+  // A Saturday event reaches the child even without Saturday care (運動会).
+  await page.fill('#evDate', '2026-12-05'); await page.fill('#evLabel', '運動会'); await page.fill('#evItems', '水筒、帽子'); await page.click('#evAdd');
+  await expect(lists.nth(1)).toContainText('水筒'); await expect(lists.nth(0)).not.toContainText('水筒');
+  const firstTable = page.locator('#weekOut table').first();
+  await expect(firstTable.locator('th').last()).toContainText('土 5');
+  const row = firstTable.locator('tr', { hasText: '土曜の着替え' });
+  await expect(row.locator('td').last()).toHaveText('□'); await expect(row.locator('td').nth(1)).toHaveText('');
+  await page.evaluate(() => { window.print = () => {}; });
+  await page.click('#printDay'); await page.emulateMedia({ media: 'print' });
+  await expect(page.locator('#dayOut')).toBeVisible(); await expect(page.locator('#dayOut')).toContainText('土曜の着替え');
+  await page.emulateMedia({ media: 'screen' });
+  await page.click('#copyDay'); await expect(page.locator('#dayStatus')).toContainText(/コピー/);
+  await page.reload();
+  await page.getByRole('tab', { name: '1人目', exact: true }).click();
+  await page.getByRole('tab', { name: '土', exact: true }).click();
+  await expect(sat).toBeChecked(); await expect(page.locator('#dayItems')).toContainText('土曜の着替え');
+  await page.getByRole('button', { name: '土曜の着替えを削除' }).click(); await expect(page.locator('#dayItems')).not.toContainText('土曜の着替え');
+  await page.reload(); await page.getByRole('tab', { name: '土', exact: true }).click(); await expect(page.locator('#dayItems')).not.toContainText('土曜の着替え');
+  expect(page.__errors).toEqual([]); expect(page.__foreign).toEqual([]);
+});
+
+test('Saturday care (第38回): a save from before Saturday care opens unchanged (月〜金); a broken Saturday switch is never overwritten', async ({ page }) => {
+  const old = { v: 1, children: [{ id: 'c1', name: '上の子', daily: [{ n: 'タオル', ex: false }], byDay: { 1: [{ n: 'お昼寝布団のカバー', ex: false }] } }], events: [] };
+  await page.addInitScript(o => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('atokoreToolsDaycareV2', JSON.stringify(o)); } }, old);
+  await visit(page, PACK);
+  await expect(page.locator('#dayStatus')).not.toContainText('保存しません');
+  await expect(page.locator('#dayItems')).toContainText('タオル'); await expect(page.locator('#weekOut th')).toHaveCount(6);
+  await page.getByRole('tab', { name: '土', exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'この子は土曜も登園する' })).not.toBeChecked();
+  await page.getByRole('tab', { name: '月', exact: true }).click(); await expect(page.locator('#dayItems')).toContainText('お昼寝布団のカバー');
+  await page.evaluate(() => { sessionStorage.setItem('seeded', '1'); localStorage.setItem('atokoreToolsDaycareV2', JSON.stringify({ v: 1, children: [{ id: 'c1', name: 'a', daily: [], byDay: { 6: [] }, sat: 'yes' }], events: [] })); });
+  await page.reload(); await expect(page.locator('#dayStatus')).toContainText('保存しません');
+  await page.fill('#dayNew', '水筒'); await page.click('#dayAdd');
+  expect(JSON.parse(await page.evaluate(() => localStorage.getItem('atokoreToolsDaycareV2'))).children[0].sat).toBe('yes');
+});
+
+test('Saturday care (第38回): the 明日の準備 mock reads the tool\'s Saturday care and its next school day', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+09:00'));
+  const m = { v: 1, children: [{ id: 'c1', name: '上の子', sat: true, daily: [{ n: 'タオル', ex: false }], byDay: { 6: [{ n: '土曜の着替え', ex: false }] } }], events: [] };
+  await page.addInitScript(o => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('atokoreToolsDaycareV2', JSON.stringify(o)); } }, m);
+  await visit(page, VAL + 'junbi/');
+  await page.getByRole('button', { name: '持ち物リストのツールから読み込む' }).click();
+  await expect(page.locator('#sumDate')).toContainText('12/5（土）');
+  await expect(page.locator('#sum')).toContainText('土曜の着替え'); await expect(page.locator('#sum')).toContainText('タオル');
+  expect(page.__errors).toEqual([]);
+});
