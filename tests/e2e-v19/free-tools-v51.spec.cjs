@@ -370,6 +370,10 @@ test('tap targets (第35回): every link, button and check row on the 5 tools is
       if (url === OUTING) await page.getByRole('button', { name: '1〜2歳' }).click();
       expect(await small(), url + ' @' + width).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), url + ' @' + width).toBe(0);
+      // 第36回: an inline link's box depends on its font's height. Re-check in a font whose height is 1em (IPA Gothic is in the
+      // CI image), which is where a fixed padding first fell to 40px; a machine with only taller fonts would not see it.
+      await page.addStyleTag({ content: 'body{font-family:"IPAGothic","IPAPGothic",sans-serif!important}' });
+      expect(await small(), url + ' @' + width + ' in a 1em font').toEqual([]);
     }
   }
   await visit(page, PACK);

@@ -49,9 +49,11 @@ pre.result{white-space:pre-wrap;font:inherit}
 @media print{body{background:#fff}.no-print,nav,.cta,.lead{display:none!important}section{border:0;padding:0}}
 @media(max-width:350px){label{flex-wrap:wrap}label span:first-child{flex-basis:100%}}
 /* 第35回: tap targets of 44px. Links in the related-tools list are 44px boxes; a link inside a sentence keeps its place in
-   the line and only its tap area grows (vertical padding does not move the text). */
+   the line and only its tap area grows (vertical padding does not move the text).
+   第36回: the padding is (44px - 1em) / 2, not a fixed 12px. An inline box is its font's content area plus the padding, and that
+   area is 1em in some fonts (IPA Gothic, as on CI) but 1.25em in others, so a fixed 12px gave 40px with the first. */
 nav.more a{display:inline-block;padding:12px 0;line-height:1.35}
-main p a,main li a{padding:12px 0}
+main p a,main li a{padding:calc((44px - 1em) / 2) 0}
 </style>
 </head>
 <body>
