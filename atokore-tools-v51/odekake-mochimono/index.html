@@ -42,6 +42,10 @@ ul.items button{padding:6px 10px;font-size:13px}
 .cta{background:#FFF8F2}
 nav.more a{color:var(--accent);font-weight:700}
 @media print{body{background:#fff}main{max-width:none;padding:0}.no-print,nav,.cta,.lead{display:none!important}section{border:0;padding:0;margin:0 0 12px}ul.items li{min-height:0;padding:4px 0}@page{margin:12mm}}
+/* 第35回: tap targets of 44px. Links in the related-tools list are 44px boxes; a link inside a sentence keeps its place in
+   the line and only its tap area grows (vertical padding does not move the text). */
+nav.more a{display:inline-block;padding:12px 0;line-height:1.35}
+main p a,main li a{padding:12px 0}
 </style>
 </head>
 <body>

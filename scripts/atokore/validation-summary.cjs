@@ -39,6 +39,8 @@ function parse(text) {
     else if ((m = l.match(/^最終:続けたい機能=(.*?) \/ 月330円=(.*?) \/ 年3300円=(.*?) \/ 月398円=(.*?)(?: \/ 回答日=(\d{4}-\d{2}-\d{2}|未回答))? \/ 理由=(.*)$/))) r.final = { keep: m[1], prices: { m330: m[2], y3300: m[3], m398: m[4] }, answeredOn: m[5] && m[5] !== '未回答' ? m[5] : null, why: m[6] };
     else if ((m = l.match(/^最終:続けたい機能=(.*?) \/ 価格への回答=(.*?) \/ 理由=(.*)$/))) r.final = { keep: m[1], legacyPrice: m[2], why: m[3] };
   }
+  // 第35回: 理由 is a JSON string (new records) or raw text (earlier records); '-' means none.
+  if (r.final && typeof r.final.why === 'string' && r.final.why.startsWith('"')) { try { const w = JSON.parse(r.final.why); r.final.why = typeof w === 'string' ? w.slice(0, 200) : '-'; } catch (_) { r.final.why = '(読めない理由)'; } }
   return r;
 }
 

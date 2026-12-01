@@ -58,6 +58,11 @@ nav.more a{color:var(--accent);font-weight:700}
  @page{margin:12mm}
  body[data-print="day"] #tableSection,body[data-print="week"] #daySection{display:none!important}
 }
+/* 第35回: tap targets of 44px. Links in the related-tools list are 44px boxes; a link inside a sentence keeps its place in
+   the line and only its tap area grows (vertical padding does not move the text). */
+nav.more a{display:inline-block;padding:12px 0;line-height:1.35}
+main p a,main li a{padding:12px 0}
+ul.items label.check{display:flex;align-items:center;gap:10px;flex:1;min-height:44px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -207,8 +212,9 @@ function paintDay(){
  for(const c of L.dayList(state(),date)){
   if(model.children.length>1){const h4=document.createElement('h3');h4.textContent=c.child;out.append(h4)}
   const ul=document.createElement('ul');ul.className='items';
-  for(const r of c.rows){const li=document.createElement('li'),cb=document.createElement('input'),nm=document.createElement('span'),why=document.createElement('span');
-   cb.type='checkbox';cb.setAttribute('aria-label',r.name+'を準備済みにする');nm.className='name';nm.textContent=r.name;why.className='why';why.textContent=r.why.join('・');li.append(cb,nm,why);ul.append(li)}
+  // 第35回: the whole row is the label, so the tap area is the row (44px or more), not the 24px box.
+  for(const r of c.rows){const li=document.createElement('li'),lab=document.createElement('label'),cb=document.createElement('input'),nm=document.createElement('span'),why=document.createElement('span');
+   cb.type='checkbox';cb.setAttribute('aria-label',r.name+'を準備済みにする');nm.className='name';nm.textContent=r.name;why.className='why';why.textContent=r.why.join('・');lab.className='check';lab.append(cb,nm,why);li.append(lab);ul.append(li)}
   if(!c.rows.length){const li=document.createElement('li');li.textContent='この日の持ち物はありません';ul.append(li)}
   out.append(ul);
  }

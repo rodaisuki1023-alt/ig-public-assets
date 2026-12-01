@@ -36,6 +36,15 @@ button.ghost{background:var(--soft);color:var(--ink)}
 .cta{background:#FFF8F2}
 nav.more a{color:var(--accent);font-weight:700}
 @media(max-width:350px){label{flex-wrap:wrap}label span:first-child{flex-basis:100%}}
+/* 第35回: tap targets of 44px. Links in the related-tools list are 44px boxes; a link inside a sentence keeps its place in
+   the line and only its tap area grows (vertical padding does not move the text). */
+nav.more a{display:inline-block;padding:12px 0;line-height:1.35}
+main p a,main li a{padding:12px 0}
+@media print{body{background:#fff}main{max-width:none;padding:0}button,nav,.cta,.lead,.no-print{display:none!important}section{border:0;padding:0;margin:0 0 10px}.print-only{display:block!important}input{border:0;padding:0;min-height:0}@page{margin:12mm}}
+.print-only{display:none}
+.savenote{font-size:12.5px;color:var(--sub);margin:8px 0 0;padding:8px 10px;border-radius:10px;background:#F3E8E2}
+.savenote:empty{display:none}
+.savenote.error{background:#FDECEA;color:#B42318}
 </style>
 </head>
 <body>
@@ -54,8 +63,10 @@ nav.more a{color:var(--accent);font-weight:700}
 <label><span>届くまでの日数</span><input id="lead" type="number" inputmode="numeric" min="0" step="1" placeholder="注文から届くまで"><span class="unit">日</span></label>
 <label><span>余裕を持つ日数</span><input id="spare" type="number" inputmode="numeric" min="0" step="1" placeholder="0"><span class="unit">日</span></label>
 <label><span>月の日数</span><input id="mDays" type="number" inputmode="numeric" min="28" max="31" step="1" value="30"><span class="unit">日</span></label>
-<div class="row"><button type="button" id="go">計算する</button><button type="button" class="ghost" id="copy">結果をコピー</button><button type="button" class="ghost" id="print">印刷</button></div>
+<div class="row"><button type="button" id="go">計算する</button><button type="button" class="ghost" id="copy">結果をコピー</button><button type="button" class="ghost" id="print">印刷</button><button type="button" class="ghost" id="clear">入力を消す</button></div>
 <div class="result" id="out" role="status" aria-live="polite"></div>
+<p class="savenote" id="saveNote" role="status" aria-live="polite"></p>
+<p class="print-only" id="printDate"></p>
 <p class="note"><b>1回の量と回数は、このページでは決めません。</b>お使いのミルクの表示や、医師・助産師・保健師から伝えられた量をそのまま入れてください。体調や月齢で量が変わったら、計算し直してください。</p>
 </section>
 
@@ -69,6 +80,7 @@ nav.more a{color:var(--accent);font-weight:700}
 <h2 id="sFaq">よくある質問</h2>
 <p><b>赤ちゃんに何g飲ませればいいか分かりますか？</b><br>このページでは分かりません。量や回数は、お使いのミルクの表示と、医師・助産師・保健師の説明に従ってください。このページは、買い足しの時期を考えるためのものです。</p>
 <p><b>開封済みの缶の残りが分かりません。</b><br>0のまま計算すると、少なめ（早め）の目安になります。</p>
+<p><b>入力した数字は保存されますか？</b><br>この端末のブラウザにだけ保存し、次に開いたときに表示します（送信はしません）。保存した日時も表示します。「入力を消す」で消せます。ブラウザのデータを消しても消えます。</p>
 <p><b>入力した数字は送信されますか？</b><br>送信しません。計算は、この端末の中だけで行います。</p>
 </section>
 
@@ -81,6 +93,7 @@ nav.more a{color:var(--accent);font-weight:700}
 <nav class="more" aria-label="関連する無料ツール"><p><a href="../omutsu-nokori/">おむつの残り日数と注文の目安を計算する</a></p><p><a href="../hoikuen-mochimono/">保育園の持ち物リストを作って印刷する</a></p><p><a href="../odekake-mochimono/">赤ちゃんとのお出かけ持ち物チェックリスト</a></p><p><a href="../kyoudai-junbi/">きょうだいの持ち物の数をまとめる</a></p></nav>
 </main>
 <script src="../tools-calc-v51.js"></script>
+<script src="../tools-store-v51.js"></script>
 <script>
 (function(){
 'use strict';
@@ -108,7 +121,26 @@ $('copy').addEventListener('click',async()=>{
  try{await navigator.clipboard.writeText(last);out.append(document.createElement('br'),line('コピーしました。'))}
  catch(_){out.append(document.createElement('br'),line('コピーできませんでした。結果を長押しして選んでください。','late'))}
 });
-$('print').addEventListener('click',()=>window.print());
+$('print').addEventListener('click',()=>{$('printDate').textContent='計算日：'+localDay(new Date())+'（購入の計画用。量や回数を指示するものではありません）';window.print()});
+
+// 第35回: the numbers typed are kept on this device and shown again next time, with the time they were saved. An old
+// count is not today's stock: the person is asked to update the amounts on hand before calculating; no old result is shown.
+const FIELDS=["cans", "canGrams", "opened", "perFeed", "feeds", "lead", "spare", "mDays"],ST=window.AtokoreToolStore.open('atokoreToolsMilkV1',FIELDS);
+function note(text,err){const n=$('saveNote');n.textContent=text;n.classList.toggle('error',!!err)}
+(function restore(){
+ if(ST.locked()){note('保存されている入力を読めないため、この画面では保存しません（計算はできます）。「入力を消す」を押すと消して保存できるようになります。',true);return}
+ const o=ST.saved();if(!o)return;
+ for(const f of FIELDS)if(typeof o.values[f]==='string')$(f).value=o.values[f];
+ note('前回の入力を表示しています（保存：'+window.AtokoreToolStore.jstLabel(o.savedAt)+'）。粉ミルクの手元の量は変わっているかもしれません。今の量に直してから「計算する」を押してください。');
+})();
+function keep(){if(ST.locked())return;if(!ST.save(Object.fromEntries(FIELDS.map(f=>[f,$(f).value]))))note('この端末に保存できませんでした。計算はそのまま使えます。',true)}
+for(const f of FIELDS)$(f).addEventListener('change',keep);
+$('go').addEventListener('click',keep);
+let clearArmed=0;
+$('clear').addEventListener('click',()=>{
+ if(Date.now()-clearArmed>5000){clearArmed=Date.now();$('clear').textContent='もう一度押すと消します';return}
+ clearArmed=0;$('clear').textContent='入力を消す';ST.clear();for(const f of FIELDS)$(f).value=f==='mDays'?'30':'';$('out').replaceChildren();last='';note('入力を消しました。この端末には何も残っていません。');
+});
 })();
 </script>
 </body>

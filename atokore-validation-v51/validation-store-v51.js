@@ -6,8 +6,8 @@
 // V2: the start is a choice the person makes (day 0), not the first visit. V1 was never handed out.
 const KEY='atokoreValidationV2';
 const V=root.AtokoreValidation;
-const localDay=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-const today=()=>localDay(new Date());
+// 第35回: the day is the JST date (UTC+9, no daylight saving), whatever the phone's time zone setting is.
+const today=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10);
 const fresh=()=>({v:2,start:null,pre:null,stop:null,days:{},junbi:null,hoju:null,final:null});
 function shape(r){return r&&r.v===2&&(r.start===null||V.isDay(r.start))&&r.days&&typeof r.days==='object'&&Object.keys(r.days).every(V.isDay)}
 let rec,locked=false;

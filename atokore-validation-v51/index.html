@@ -81,7 +81,11 @@ const minutesOf=id=>{const v=$(id).value;if(v==='')return {blank:true};const m=N
 function twoStep(btn,label,warn,msgId,act){let armed=0;btn.addEventListener('click',()=>{
  if(Date.now()-armed>5000){armed=Date.now();btn.textContent='もう一度押すと'+label;say(msgId,warn,true);return}
  armed=0;act();});}
-function paint(){
+// 第35回: answers being typed are never wiped by a repaint (a date change, coming back to the page). dirty is set by any
+// input in the day or final form and cleared when that form is saved or repainted fresh.
+let dirty=false,shownDay=S.today(),dayTimer=null;
+function paint(keepInputs=false){
+ shownDay=S.today();
  const rec=S.get(),s=V.summarize(rec,S.today());
  $('preSection').hidden=s.started;
  const canRecord=s.started&&s.phase==='trial'&&!s.stopped;
@@ -93,8 +97,11 @@ function paint(){
   :s.phase==='trial'?s.dayNumber+'日目／14日（'+(s.dayNumber<=7?'いつもどおりの週':'模擬画面を使う週')+'）'
   :'14日間が終わりました。最後の質問に答えて、記録をコピーしてください。';
  if(S.locked())$('dayInfo').textContent+='（保存された記録を読めないため、保存しません）';
- const d=rec.days[S.today()]||{};set('forgot',d.forgot);set('missed',d.missed);set('useful',d.useful);$('minutes').value=Number.isFinite(d.minutes)?d.minutes:'';
- const f=rec.final||{},pr=f.prices||{};set('keep',f.keep);set('p330',pr.m330);set('y3300',pr.y3300);set('p398',pr.m398);$('why').value=f.why||'';
+ if(!keepInputs){
+  const d=rec.days[S.today()]||{};set('forgot',d.forgot);set('missed',d.missed);set('useful',d.useful);$('minutes').value=Number.isFinite(d.minutes)?d.minutes:'';
+  const f=rec.final||{},pr=f.prices||{};set('keep',f.keep);set('p330',pr.m330);set('y3300',pr.y3300);set('p398',pr.m398);$('why').value=f.why||'';
+  dirty=false;
+ }
  $('preview').textContent=V.recordText(rec,S.today());
 }
 $('begin').addEventListener('click',()=>{
@@ -127,8 +134,24 @@ twoStep($('stop'),'やめます','途中でやめると、今日から記録を�
 twoStep($('erase'),'消えます','この端末の需要検証の記録をすべて消します。5秒以内にもう一度押してください。','outMsg',()=>{
  S.erase();$('erase').textContent='この端末の記録をすべて消す';say('outMsg','消しました。');paint()});
 // Left open past midnight: the next look shows the new day, with nothing pre-selected.
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')paint()});
-paint();
+// 第35回: the JST date can change while the page is open (overnight, a phone clock change). One timer is armed for the
+// next JST midnight (at most an hour ahead, so a changed clock is noticed too); coming back to the page checks as well.
+// No network is used. Typed answers are kept and the person is told which day a save now goes to.
+for(const id of ['todaySection','finalSection'])$(id).addEventListener('input',()=>{dirty=true});
+function checkDay(){
+ const changed=S.today()!==shownDay;
+ if(!dirty){paint();return}
+ paint(true);
+ if(changed){const s=V.summarize(S.get(),S.today());say('dayMsg','日付が変わりました（今日は'+(s.dayNumber>14?'期間終了後':s.dayNumber+'日目')+'です）。入力中の内容はそのままです。保存すると今日の記録になります。',true)}
+}
+function armDay(){
+ clearTimeout(dayTimer);
+ const now=Date.now(),nextJstMidnight=Math.floor((now+9*3600000)/86400000+1)*86400000-9*3600000;
+ dayTimer=setTimeout(()=>{checkDay();armDay()},Math.min(nextJstMidnight-now+1000,3600000));
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){checkDay();armDay()}});
+window.addEventListener('pageshow',()=>{checkDay();armDay()});
+paint();armDay();
 })();
 </script>
 </body>

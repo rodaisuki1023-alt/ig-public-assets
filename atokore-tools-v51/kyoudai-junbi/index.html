@@ -48,6 +48,10 @@ button[aria-pressed="true"]{outline:2px solid var(--accent);outline-offset:-2px;
 pre.result{white-space:pre-wrap;font:inherit}
 @media print{body{background:#fff}.no-print,nav,.cta,.lead{display:none!important}section{border:0;padding:0}}
 @media(max-width:350px){label{flex-wrap:wrap}label span:first-child{flex-basis:100%}}
+/* 第35回: tap targets of 44px. Links in the related-tools list are 44px boxes; a link inside a sentence keeps its place in
+   the line and only its tap area grows (vertical padding does not move the text). */
+nav.more a{display:inline-block;padding:12px 0;line-height:1.35}
+main p a,main li a{padding:12px 0}
 </style>
 </head>
 <body>

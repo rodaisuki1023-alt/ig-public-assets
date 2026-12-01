@@ -87,7 +87,9 @@ function recordText(rec,today){
  if(s.stopped)out.push('途中でやめた:'+s.stopped.day+'日目'+(s.stopped.reason?'（'+s.stopped.reason+'）':''));
  // 第30回: the price is asked as three separate questions (月330円・年3,300円・比較の月398円), each 使う/使わない/分からない.
  // A record saved with the earlier single question keeps its own line, so it is counted apart and never mixed in.
- const f=rec.final,why=' / 理由='+String(f?.why||'-').slice(0,200);
+ // 第35回: the free text is written as one JSON string (line breaks and " / " stay inside it), so it can never add a line,
+ // a field or a date to the record; '-' when empty. Records written before keep their raw text and are still read.
+ const f=rec.final,w=String(f?.why||'').slice(0,200),why=' / 理由='+(w.trim()&&w.trim()!=='-'?JSON.stringify(w):'-');
  if(f&&f.price!=null&&!f.prices)out.push('最終:続けたい機能='+(f.keep||'未回答')+' / 価格への回答='+f.price+why);
  // 第32回: the day the answer was saved (回答日). An answer counts only if it was saved on day 14 or later (the totals check it).
  else out.push('最終:続けたい機能='+(f?.keep||'未回答')+' / 月330円='+(f?.prices?.m330||'未回答')+' / 年3300円='+(f?.prices?.y3300||'未回答')+' / 月398円='+(f?.prices?.m398||'未回答')+' / 回答日='+(f&&isDay(f.date)?f.date:'未回答')+why);

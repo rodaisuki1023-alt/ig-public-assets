@@ -298,3 +298,118 @@ test('siblings: an unreadable save is never overwritten', async ({ page }) => {
   await page.fill('#newItem', '帽子'); await page.click('#addItem');
   expect(await page.evaluate(() => localStorage.getItem('atokoreToolsSiblingsV1'))).toBe('{"v":7}');
 });
+
+// ---- 第35回: Work / Muse round 34 findings ----
+const stubClipboard = page => page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = String(t); } } }));
+
+test('diaper (第35回): the numbers are kept on the phone with the saved time, 0 differs from blank, no old result is shown, clear needs two presses', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.clock.setFixedTime(new Date('2026-12-01T09:05:00+09:00'));
+  await visit(page, DIAPER);
+  await page.fill('#bags', '2'); await page.fill('#perBag', '60'); await page.fill('#loose', '0'); await page.fill('#perDay', '6'); await page.click('#go');
+  await expect(page.locator('#out')).toContainText('あと約20日');
+  await page.clock.setFixedTime(new Date('2026-12-03T10:00:00+09:00')); await page.reload();   // same date in JST and UTC (the tools use the phone's date)
+  for (const [id, v] of [['bags', '2'], ['perBag', '60'], ['loose', '0'], ['perDay', '6'], ['lead', '']]) await expect(page.locator('#' + id)).toHaveValue(v);
+  await expect(page.locator('#saveNote')).toContainText('保存：12月1日 9:05'); await expect(page.locator('#saveNote')).toContainText('今の量に直してから');
+  await expect(page.locator('#out')).toBeEmpty();                                      // an old result is never shown as today's
+  await page.click('#go'); await expect(page.locator('#out')).toContainText('あと約20日（12月23日ごろまで）');   // same input, today's date
+  await page.click('#clear'); await expect(page.locator('#clear')).toHaveText('もう一度押すと消します');
+  expect(await page.evaluate(() => localStorage.getItem('atokoreToolsDiaperV1'))).not.toBeNull();
+  await page.click('#clear'); await expect(page.locator('#saveNote')).toContainText('入力を消しました');
+  expect(await page.evaluate(() => localStorage.getItem('atokoreToolsDiaperV1'))).toBeNull();
+  await expect(page.locator('#bags')).toHaveValue(''); await expect(page.locator('#mDays')).toHaveValue('30');
+  expect(page.__errors).toEqual([]); expect(page.__foreign).toEqual([]);
+});
+
+test('diaper / milk (第35回): an unreadable save is never overwritten; a storage that refuses still lets the calculation work', async ({ page }) => {
+  await visit(page, DIAPER);
+  await page.evaluate(() => localStorage.setItem('atokoreToolsDiaperV1', '{"v":9}'));
+  await page.reload(); await expect(page.locator('#saveNote')).toContainText('読めないため');
+  await page.fill('#bags', '1'); await page.fill('#perBag', '30'); await page.fill('#perDay', '5'); await page.click('#go');
+  await expect(page.locator('#out')).toContainText('あと約6日');
+  expect(await page.evaluate(() => localStorage.getItem('atokoreToolsDiaperV1'))).toBe('{"v":9}');
+  await page.addInitScript(() => { Storage.prototype.setItem = function () { throw new Error('QuotaExceededError'); }; });
+  await visit(page, MILK);
+  await page.fill('#cans', '1'); await page.fill('#canGrams', '800'); await page.fill('#perFeed', '20'); await page.fill('#feeds', '5'); await page.click('#go');
+  await expect(page.locator('#out')).toContainText('あと約8日'); await expect(page.locator('#saveNote')).toContainText('保存できませんでした');
+});
+
+test('milk (第35回): restored after a reload with the saved time; the reset clears it; still no amount is suggested', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-01T20:30:00+09:00'));
+  await visit(page, MILK);
+  await page.fill('#cans', '2'); await page.fill('#canGrams', '800'); await page.fill('#opened', '300'); await page.fill('#perFeed', '20'); await page.fill('#feeds', '5'); await page.click('#go');
+  await page.reload();
+  await expect(page.locator('#opened')).toHaveValue('300'); await expect(page.locator('#saveNote')).toContainText('保存：12月1日 20:30');
+  await page.click('#go'); await expect(page.locator('#out')).toContainText('あと約19日');
+  await page.click('#clear'); await page.click('#clear'); await expect(page.locator('#cans')).toHaveValue('');
+  await expect(page.locator('main')).not.toContainText(/飲ませる量は|ml\/kg/);
+});
+
+test('diaper (第35回): print shows the conditions, the result and the working, without the buttons', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-01T09:00:00+09:00'));
+  await page.addInitScript(() => { window.print = () => { window.__printed = (window.__printed | 0) + 1; }; });
+  await visit(page, DIAPER);
+  await page.fill('#bags', '2'); await page.fill('#perBag', '60'); await page.fill('#perDay', '6'); await page.fill('#lead', '2'); await page.click('#go');
+  await page.click('#print'); expect(await page.evaluate(() => window.__printed)).toBe(1);
+  await expect(page.locator('#printDate')).toContainText('計算日：2026-12-01');
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.locator('#go')).toBeHidden(); await expect(page.locator('nav.more')).toBeHidden(); await expect(page.locator('.cta')).toBeHidden();
+  await expect(page.locator('#out')).toBeVisible(); await expect(page.locator('#printDate')).toBeVisible();
+  await expect(page.locator('.formula')).toBeVisible(); await expect(page.locator('#bags')).toBeVisible();
+  await page.emulateMedia({ media: 'screen' }); await expect(page.locator('#printDate')).toBeHidden();
+});
+
+test('tap targets (第35回): every link, button and check row on the 5 tools is at least 44px; a whole nursery row ticks its box', async ({ page }) => {
+  const small = () => page.evaluate(() => [...document.querySelectorAll('a[href], button, input')].map(e => (e.type === 'checkbox' || e.type === 'radio') ? (e.closest('label') || e) : e)
+    .filter(e => { const r = e.getBoundingClientRect(); return r.width && r.height && getComputedStyle(e).visibility !== 'hidden' && (r.height < 43.5 || ((['A', 'BUTTON', 'LABEL'].includes(e.tagName) || e.type === 'checkbox') && r.width < 43.5)); })
+    .map(e => e.tagName + ' ' + (e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 20)));
+  for (const width of [320, 375, 393, 430]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const url of [PACK, OUTING, DIAPER, MILK, SIBLINGS]) {
+      await visit(page, url);
+      if (url === OUTING) await page.getByRole('button', { name: '1〜2歳' }).click();
+      expect(await small(), url + ' @' + width).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), url + ' @' + width).toBe(0);
+    }
+  }
+  await visit(page, PACK);
+  const box = page.getByRole('checkbox', { name: 'おむつを準備済みにする' });
+  await page.locator('#dayOut label.check', { hasText: 'おむつ' }).locator('.name').click();
+  await expect(box).toBeChecked();
+});
+
+test('14-day record (第35回): the page follows the JST date while open — day 13 to 14 shows the final questions; typed answers are kept', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-01T10:00:00+09:00') });
+  await visit(page, VAL);
+  await page.getByLabel('紙・メモに書いている').check(); await page.locator('input[name=preForgot][value="1〜2回"]').check(); await page.locator('input[name=preMissed][value="0回"]').check(); await page.click('#begin');
+  await page.clock.setSystemTime(new Date('2026-12-14T23:59:30+09:00')); await page.reload();
+  await expect(page.locator('#dayInfo')).toContainText('13日目／14日'); await expect(page.locator('#finalSection')).toBeHidden();
+  await page.fill('#minutes', '9');                                                  // typed, not saved
+  await page.clock.runFor(60_000);                                                   // past 00:00 JST, page left open
+  await expect(page.locator('#dayInfo')).toContainText('14日目／14日');
+  await expect(page.locator('#finalSection')).toBeVisible();
+  await expect(page.locator('#minutes')).toHaveValue('9');                           // not wiped
+  await expect(page.locator('#dayMsg')).toContainText('日付が変わりました（今日は14日目です）');
+  await page.click('#saveDay'); await expect(page.locator('#preview')).toContainText('14日目 2026-12-15');
+  // Day 14 -> the period ends while the page is in the background, then comes back.
+  await page.clock.runFor(24 * 3600_000);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.locator('#dayInfo')).toContainText('14日間が終わりました');
+  expect(page.__errors).toEqual([]); expect(page.__foreign).toEqual([]);
+});
+
+test('14-day record (第35回): a reason with several lines is kept whole in the copied record and adds no line', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-01T10:00:00+09:00'));
+  await stubClipboard(page);
+  await visit(page, VAL);
+  await page.getByLabel('紙・メモに書いている').check(); await page.locator('input[name=preForgot][value="1〜2回"]').check(); await page.locator('input[name=preMissed][value="0回"]').check(); await page.click('#begin');
+  await page.clock.setFixedTime(new Date('2026-12-15T21:00:00+09:00')); await page.reload();
+  await page.getByLabel('補充のお知らせ').check();
+  for (const n of ['p330', 'y3300', 'p398']) await page.locator(`input[name=${n}][value="分からない"]`).check();
+  await page.fill('#why', '朝が忙しい\n2行目 / 出力日:2026-12-31');
+  await page.click('#saveFinal'); await page.click('#copy');
+  const text = await page.evaluate(() => window.__copied);
+  expect(text.split('\n').filter(l => l.startsWith('最終:'))).toHaveLength(1);
+  expect(text).toContain('/ 回答日=2026-12-15 / 理由="朝が忙しい\\n2行目 / 出力日:2026-12-31"');
+  expect(text).toMatch(/今日:14日目 \/ 出力日:2026-12-15$/m);
+});

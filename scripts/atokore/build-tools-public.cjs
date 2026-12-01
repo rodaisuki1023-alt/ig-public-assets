@@ -16,7 +16,7 @@ const path = require('node:path');
 const { freshOut } = require('./out-guard.cjs');
 const SRC = path.join(__dirname, '..', '..', 'atokore-tools-v51');
 const PAGES = ['hoikuen-mochimono/', 'omutsu-nokori/', 'odekake-mochimono/', 'milk-nokori/', 'kyoudai-junbi/'];   // 第29回 outing; 第32回 milk, siblings
-const SHARED = ['tools-calc-v51.js', 'tools-list-v51.js', 'tools-outing-v51.js', 'tools-siblings-v51.js'];
+const SHARED = ['tools-calc-v51.js', 'tools-list-v51.js', 'tools-outing-v51.js', 'tools-siblings-v51.js', 'tools-store-v51.js'];   // 第35回: + input storage
 const crypto = require('node:crypto');
 // Security headers for every file (Cloudflare _headers); the CSP is set per page with the hashes of its inline script.
 const SECURITY = ['X-Content-Type-Options: nosniff', 'Referrer-Policy: strict-origin-when-cross-origin', 'X-Frame-Options: DENY',

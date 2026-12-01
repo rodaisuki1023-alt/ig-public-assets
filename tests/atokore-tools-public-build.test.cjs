@@ -27,7 +27,7 @@ test('the copy is indexable with canonical, og:url, the operator and a same-orig
   assert.equal((sitemap.match(/<loc>/g) || []).length, 5);
   assert.match(sitemap, /<lastmod>2026-12-01<\/lastmod>/);
   assert.equal(fs.readFileSync(path.join(out, 'robots.txt'), 'utf8'), 'User-agent: *\nAllow: /\nSitemap: ' + base + 'sitemap.xml\n');
-  assert.ok(['tools-calc-v51.js', 'tools-list-v51.js', 'tools-outing-v51.js', 'tools-siblings-v51.js'].every(f => fs.existsSync(path.join(out, f))));
+  assert.ok(['tools-calc-v51.js', 'tools-list-v51.js', 'tools-outing-v51.js', 'tools-siblings-v51.js', 'tools-store-v51.js'].every(f => fs.existsSync(path.join(out, f))));
   assert.ok(!fs.existsSync(path.join(out, 'junbi')) && !fs.readdirSync(out).some(f => /validation/.test(f)), 'no validation mock is included');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'BUILD-LOCAL-ONLY.json'), 'utf8')).note, 'Local candidate; publication not authorized');
   assert.deepEqual(fs.readdirSync(path.dirname(out)), ['candidate'], 'no work folder is left next to it');
