@@ -134,11 +134,18 @@ function renderLastPurchase(){
  const live=lastPurchase&&(lastBusy||withinUndo(lastPurchase.at));
  if(!live){if(lastPurchase&&undo===lastPurchase.run)clearUndo();lastPurchase=null}
  if(!anchor||!live){b?.remove();return}
- if(!b){b=doc.createElement('div');b.id='atkLastPurchaseUndo';b.className='atk-last-purchase';anchor.before(b)}
+ // 第38回: the panel is built once and then only updated. Rebuilding it with innerHTML replaced the 取り消す button, so a
+ // redraw between the press and the release (the minute tick, a return to the app) lost the tap: no click reached it.
+ if(!b){b=doc.createElement('div');b.id='atkLastPurchaseUndo';b.className='atk-last-purchase';
+  const k=doc.createElement('button');k.type='button';k.setAttribute('data-atk-last-undo','');b.append(doc.createElement('span'),k);anchor.before(b)}
  // Which purchase this panel is (Work 7th, WebKit): A's late answer can never redraw it as A.
  b.dataset.atkLastFor=String(lastPurchase.seq);
  const e=elapsed(lastPurchase.at),min=Math.max(1,Math.round(e/60000));
- b.innerHTML='<span>直前の「買った」：'+esc(lastPurchase.label)+'（約'+min+'分前・あと'+Math.max(1,Math.ceil((LAST_PURCHASE_MS-e)/60000))+'分取り消せます）</span><button type="button" data-atk-last-undo'+(lastBusy?' disabled':'')+'>'+(lastBusy?'取り消し中…':'取り消す')+'</button>'+(lastPurchase.error?'<p role="alert">'+esc(lastPurchase.error)+'</p>':'');
+ const label=b.querySelector('span'),k=b.querySelector('[data-atk-last-undo]');
+ label.textContent='直前の「買った」：'+lastPurchase.label+'（約'+min+'分前・あと'+Math.max(1,Math.ceil((LAST_PURCHASE_MS-e)/60000))+'分取り消せます）';
+ k.disabled=lastBusy;k.textContent=lastBusy?'取り消し中…':'取り消す';
+ let alert=b.querySelector('p[role="alert"]');
+ if(lastPurchase.error){if(!alert){alert=doc.createElement('p');alert.setAttribute('role','alert');b.append(alert)}alert.textContent=lastPurchase.error}else alert?.remove();
  // Redraw at the deadline (and each minute for the label). Timers stall in the background, so
  // returning to the page also redraws (visibilitychange/pageshow below), and the start re-checks.
  if(!lastBusy)lastTimer=setTimeout(renderLastPurchase,Math.max(50,Math.min(60000,LAST_PURCHASE_MS-e)));
