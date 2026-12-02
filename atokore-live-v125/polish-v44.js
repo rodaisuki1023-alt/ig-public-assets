@@ -150,16 +150,43 @@ function renderLastPurchase(){
  // returning to the page also redraws (visibilitychange/pageshow below), and the start re-checks.
  if(!lastBusy)lastTimer=setTimeout(renderLastPurchase,Math.max(50,Math.min(60000,LAST_PURCHASE_MS-e)));
 }
-// 第39回: the button is reused across redraws (第38回), so it must also remember WHICH purchase the finger went down
-// on. If another purchase (B) took the panel before the finger was lifted, the tap undoes nothing: it was meant for A.
-// A keyboard or programmatic click (detail 0, no press) acts on the purchase shown, as before.
-function notePress(e){const t=e.target.closest?.('[data-atk-last-undo]');if(t)t.dataset.atkPressFor=lastPurchase?String(lastPurchase.seq):''}
-doc.addEventListener('pointerdown',notePress,true);
-doc.addEventListener('mousedown',notePress,true);
+// 第39回 / 第40回: the button is reused across redraws (第38回), so a click must be tied to the purchase it was PRESSED on.
+// Presses come from Pointer Events only (pointerId, pointerType). On touch, the compatibility mousedown/mouseup arrive
+// only after the finger is lifted, so a mousedown must never re-target a press (第39回 C did, and B was undone: found by
+// the coordinator's touch check). Browsers without Pointer Events use touch events, and a mousedown right after a touch is
+// ignored. A keyboard or assistive-technology activation (detail 0, no press) acts on the purchase shown.
+const HAS_POINTER=typeof root.PointerEvent==='function';
+let presses=[],lastTouchAt=0;   // {id, seq, up, cancelled}: presses made on the 取り消す button since its last click
+function pressDown(id,e){
+ presses=presses.filter(p=>!p.up);   // a released press that got no click (the finger slid off) is forgotten
+ if(e.target?.closest?.('[data-atk-last-undo]'))presses.push({id,seq:lastPurchase?lastPurchase.seq:null,up:false,cancelled:false});
+}
+function pressEnd(id,cancelled){for(const p of presses)if(p.id===id){p.up=true;if(cancelled)p.cancelled=true}}
+if(HAS_POINTER){
+ doc.addEventListener('pointerdown',e=>pressDown('p'+e.pointerId,e),true);
+ doc.addEventListener('pointerup',e=>pressEnd('p'+e.pointerId,false),true);
+ doc.addEventListener('pointercancel',e=>pressEnd('p'+e.pointerId,true),true);
+}else{
+ doc.addEventListener('touchstart',e=>{lastTouchAt=Date.now();for(const t of e.changedTouches||[])pressDown('t'+t.identifier,e)},true);
+ doc.addEventListener('touchend',e=>{lastTouchAt=Date.now();for(const t of e.changedTouches||[])pressEnd('t'+t.identifier,false)},true);
+ doc.addEventListener('touchcancel',e=>{for(const t of e.changedTouches||[])pressEnd('t'+t.identifier,true)},true);
+ doc.addEventListener('mousedown',e=>{if(Date.now()-lastTouchAt>=1000)pressDown('m',e)},true);
+ doc.addEventListener('mouseup',()=>pressEnd('m',false),true);
+}
+// 'ok' only when every press behind a physical click was made on `lp` and none was cancelled. A click whose press is
+// unknown, cancelled or made on another purchase undoes nothing (the safe side: the person taps again).
+function pressVerdict(e,lp){
+ const mine=presses;presses=[];
+ if(e.detail===0)return 'ok';
+ if(!mine.length)return 'unknown';
+ if(mine.some(p=>p.cancelled))return 'cancelled';
+ return mine.every(p=>p.seq===lp.seq)?'ok':'changed';
+}
 doc.addEventListener('click',async e=>{
  const t=e.target.closest?.('[data-atk-last-undo]');const lp=lastPurchase;if(!t||!lp||lp.busy)return;
- const pressedFor=t.dataset.atkPressFor;delete t.dataset.atkPressFor;
- if(e.detail>0&&pressedFor!==undefined&&pressedFor!==String(lp.seq)){message('表示が「'+lp.label+'」に変わったため、取り消していません。取り消す場合は、もう一度押してください。');return}
+ const verdict=pressVerdict(e,lp);
+ if(verdict==='changed'){message('表示が「'+lp.label+'」に変わったため、取り消していません。取り消す場合は、もう一度押してください。');return}
+ if(verdict!=='ok'){if(verdict==='unknown')message('取り消していません。取り消す場合は、もう一度押してください。');return}
  if(!withinUndo(lp.at)){renderLastPurchase();message(EXPIRED_TEXT);return}
  lp.busy=true;lp.error=null;renderLastPurchase();
  // Whatever happens, only THIS purchase's state is touched when the answer comes back.
