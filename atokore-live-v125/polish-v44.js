@@ -142,10 +142,13 @@ function renderLastPurchase(){
  b.dataset.atkLastFor=String(lastPurchase.seq);
  const e=elapsed(lastPurchase.at),min=Math.max(1,Math.round(e/60000));
  const label=b.querySelector('span'),k=b.querySelector('[data-atk-last-undo]');
- label.textContent='直前の「買った」：'+lastPurchase.label+'（約'+min+'分前・あと'+Math.max(1,Math.ceil((LAST_PURCHASE_MS-e)/60000))+'分取り消せます）';
- k.disabled=lastBusy;k.textContent=lastBusy?'取り消し中…':'取り消す';
+ // 第41回 (WebKit CI): write a text only when it changes. Assigning textContent replaces the text node even when the text
+ // is the same, and WebKit does not deliver a click whose pressed node was removed: a redraw during a press lost the tap.
+ const setText=(el,t)=>{if(el.textContent!==t)el.textContent=t};
+ setText(label,'直前の「買った」：'+lastPurchase.label+'（約'+min+'分前・あと'+Math.max(1,Math.ceil((LAST_PURCHASE_MS-e)/60000))+'分取り消せます）');
+ if(k.disabled!==lastBusy)k.disabled=lastBusy;setText(k,lastBusy?'取り消し中…':'取り消す');
  let alert=b.querySelector('p[role="alert"]');
- if(lastPurchase.error){if(!alert){alert=doc.createElement('p');alert.setAttribute('role','alert');b.append(alert)}alert.textContent=lastPurchase.error}else alert?.remove();
+ if(lastPurchase.error){if(!alert){alert=doc.createElement('p');alert.setAttribute('role','alert');b.append(alert)}setText(alert,lastPurchase.error)}else alert?.remove();
  // Redraw at the deadline (and each minute for the label). Timers stall in the background, so
  // returning to the page also redraws (visibilitychange/pageshow below), and the start re-checks.
  if(!lastBusy)lastTimer=setTimeout(renderLastPurchase,Math.max(50,Math.min(60000,LAST_PURCHASE_MS-e)));

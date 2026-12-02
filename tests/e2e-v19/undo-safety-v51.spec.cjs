@@ -224,3 +224,22 @@ test('S5 return from the background during the press: A\'s own op is sent once',
     expect(page.__errors).toEqual([]);
   } finally { await ctx.close(); }
 });
+
+// 第41回 (WebKit CI on 1ae8120): in WebKit a click is not delivered when the node under the pointer is removed between the
+// press and the release. The redraw rewrote the button's text (textContent) even when it did not change, which replaced its
+// text node, so in WebKit the tap after a redraw was lost (L2, S5) and the refusal message never came (L1b), while Chromium
+// still clicked. A redraw now writes a text only when it changes: the button and its text node stay the same objects.
+test('L7 a redraw keeps the 取り消す button AND its text node (WebKit drops a click whose pressed node was replaced)', async ({ page }) => {
+  page.__errors = []; page.on('pageerror', e => page.__errors.push(e.message));
+  await open(page, { [KEY]: purchaseState() }); await go(page, 'buy');
+  await buyRow(page, 20).click();
+  await page.evaluate(() => { const b = document.querySelector('[data-atk-last-undo]'); window.__k = b; window.__t = b.firstChild; window.__s = document.querySelector('#atkLastPurchaseUndo span').firstChild; });
+  for (const ev of ['atokore-page-changed', 'visibilitychange']) await page.evaluate(t => document.dispatchEvent(new Event(t)), ev);
+  await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+  const same = await page.evaluate(() => { const b = document.querySelector('[data-atk-last-undo]'); return { button: b === window.__k, text: b.firstChild === window.__t, label: document.querySelector('#atkLastPurchaseUndo span').firstChild === window.__s }; });
+  expect(same).toEqual({ button: true, text: true, label: true });
+  await buyWithoutPointer(page, 21);                                   // B: the label changes, the button's text does not
+  const afterB = await page.evaluate(() => { const b = document.querySelector('[data-atk-last-undo]'); return { button: b === window.__k, text: b.firstChild === window.__t }; });
+  expect(afterB).toEqual({ button: true, text: true });
+  expect(page.__errors).toEqual([]);
+});
