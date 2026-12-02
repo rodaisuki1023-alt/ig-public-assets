@@ -150,8 +150,16 @@ function renderLastPurchase(){
  // returning to the page also redraws (visibilitychange/pageshow below), and the start re-checks.
  if(!lastBusy)lastTimer=setTimeout(renderLastPurchase,Math.max(50,Math.min(60000,LAST_PURCHASE_MS-e)));
 }
+// 第39回: the button is reused across redraws (第38回), so it must also remember WHICH purchase the finger went down
+// on. If another purchase (B) took the panel before the finger was lifted, the tap undoes nothing: it was meant for A.
+// A keyboard or programmatic click (detail 0, no press) acts on the purchase shown, as before.
+function notePress(e){const t=e.target.closest?.('[data-atk-last-undo]');if(t)t.dataset.atkPressFor=lastPurchase?String(lastPurchase.seq):''}
+doc.addEventListener('pointerdown',notePress,true);
+doc.addEventListener('mousedown',notePress,true);
 doc.addEventListener('click',async e=>{
  const t=e.target.closest?.('[data-atk-last-undo]');const lp=lastPurchase;if(!t||!lp||lp.busy)return;
+ const pressedFor=t.dataset.atkPressFor;delete t.dataset.atkPressFor;
+ if(e.detail>0&&pressedFor!==undefined&&pressedFor!==String(lp.seq)){message('表示が「'+lp.label+'」に変わったため、取り消していません。取り消す場合は、もう一度押してください。');return}
  if(!withinUndo(lp.at)){renderLastPurchase();message(EXPIRED_TEXT);return}
  lp.busy=true;lp.error=null;renderLastPurchase();
  // Whatever happens, only THIS purchase's state is touched when the answer comes back.
