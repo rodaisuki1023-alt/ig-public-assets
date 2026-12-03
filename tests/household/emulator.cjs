@@ -19,6 +19,7 @@ const { createDb, call, asRole } = require('./pg.cjs');
 const port = Number(process.env.E2E_HH_PORT || 4720);
 let db, codes, tokens, refresh, oauth, dropPush, guests, failHistory, photos;
 let photoEvents=[];
+let undoResponseHold;
 let resetInProgress;
 async function resetDatabase() {
   const next = await createDb();
@@ -35,7 +36,7 @@ async function resetDatabase() {
   }
   const previous = db;
   db = next;
-  codes = new Map(); tokens = new Map(); refresh = new Map(); oauth = new Map(); dropPush = new Map(); guests = new Set(); failHistory=false;photos=new Map();photoEvents=[];
+  codes = new Map(); tokens = new Map(); refresh = new Map(); oauth = new Map(); dropPush = new Map(); guests = new Set(); failHistory=false;photos=new Map();photoEvents=[];undoResponseHold=null;
   if (previous) await previous.close();
 }
 function reset() {
@@ -69,6 +70,10 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (resetInProgress) await resetInProgress;
+    if (url.pathname === '/__test/hold-undo-response') {
+      if (req.method === 'POST') undoResponseHold = { attempts: 0, committed: false, disconnected: false };
+      return send(res, 200, undoResponseHold);
+    }
     if (url.pathname === '/__test/history-failure') { failHistory=body.enabled===true;return send(res,200,{enabled:failHistory}); }
     if (url.pathname === '/__test/otp') return send(res, 200, { code: codes.get(String(url.searchParams.get('email')).toLowerCase()) || null });
     if (url.pathname === '/__test/sql') return send(res, 200, (await db.query(body.sql)).rows);
@@ -151,7 +156,16 @@ const server = http.createServer(async (req, res) => {
       const fault=dropPush.get(uid);
       if(m[1]==='hh_push'&&fault?.enabled){fault.attempts++;res.destroy();return}
       if(m[1]==='hh_changes'&&failHistory)return send(res,503,{message:'history unavailable'});
-      try { return send(res, 200, await call(db, uid, m[1], body, {is_anonymous:guests.has(uid)})); }
+      const hold = m[1] === 'hh_undo_purchases' ? undoResponseHold : null;
+      const suppressAnswer = hold && ++hold.attempts === 1;
+      if (suppressAnswer) res.once('close', () => { hold.disconnected = !res.writableFinished; });
+      try {
+        const result = await call(db, uid, m[1], body, {is_anonymous:guests.has(uid)});
+        // Commit the real emulator transaction, then leave the HTTP answer pending
+        // until the test closes the tab. No browser interception or replay.
+        if (suppressAnswer) { hold.committed = true; return; }
+        return send(res, 200, result);
+      }
       catch (e) { return send(res, e.code === '42501' ? 403 : e.code === '42883' ? 404 : 400, { code: e.code, message: e.message }); }
     }
     return send(res, 404, { message: 'not found' });

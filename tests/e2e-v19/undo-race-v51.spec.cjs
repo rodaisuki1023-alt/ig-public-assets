@@ -276,14 +276,30 @@ test('forecast: force-quit after the server undid it but before the answer arriv
     const diaper0 = await qty(page, DIAPER);
     await buy(page, DIAPER);
     await expect.poll(() => tpOf(page)).toHaveLength(1);
-    let reached = false;
-    await page.route('**/rest/v1/rpc/hh_undo_purchases', async route => { await route.fetch(); reached = true; /* the answer never arrives */ });
+    const hold = EMU + '/__test/hold-undo-response';
+    const inspect = async () => (await request.get(hold)).json();
+    expect((await request.post(hold)).ok()).toBe(true);
+    const browserAnswers = [];
+    const undoPath = '/rest/v1/rpc/hh_undo_purchases';
+    page.on('response', response => {
+      if (new URL(response.url()).pathname === undoPath) browserAnswers.push(response.status());
+    });
     await bar(page).getByRole('button', { name: '元に戻す', exact: true }).click();
-    await expect.poll(() => reached).toBe(true);                                       // the server has undone it
-    const next = await reopen(ctx, page);                                               // force-quit and start again
+    await expect.poll(inspect).toEqual({ attempts: 1, committed: true, disconnected: false });
+    expect(await tpOf(page)).toHaveLength(1);
+    await page.close();
+    await expect.poll(inspect).toEqual({ attempts: 1, committed: true, disconnected: true });
+    expect(browserAnswers).toEqual([]);
+    expect(page.__errors).toEqual([]);
+
+    const next = await ctx.newPage();                                                   // same saved data, fresh document and routes
+    await next.addInitScript(config => { window.ATOKORE_HOUSEHOLD_CONFIG = config; }, CFG);
+    await open(next);
+    await next.waitForFunction(() => window.AtokoreHousehold?.status?.().state === 'synced', null, { timeout: 30000 });
     await expect.poll(() => tpOf(next)).toHaveLength(0);
     expect(await qty(next, DIAPER)).toBe(diaper0);
     expect((await stored(next)).buys.filter(b => b.name === DIAPER)).toHaveLength(1);
+    expect(await inspect()).toEqual({ attempts: 1, committed: true, disconnected: true });
     expect(next.__errors).toEqual([]);
   } finally { await ctx.close(); }
 });
