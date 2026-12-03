@@ -37,14 +37,58 @@ test.describe('local purchases (no sharing)', () => {
   });
   test('L1b press on A, B is bought, and the finger is still on the button when released (the button did not move away): B is NOT undone', async ({ page }) => {
     await buyRow(page, 20).click();
+    await expect(lastP(page)).toContainText('パンパース');
+    expect(await buysOf(page)).toEqual([21]);
+    const seqA = await lastP(page).getAttribute('data-atk-last-for');
+    expect(Number(seqA)).toBeGreaterThan(0);
+    // Removing the last shopping row can move the button above WebKit's viewport.
+    // Start with both positions on screen so this case exercises the replacement guard.
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    const pressedButton = await undoBtn(page).elementHandle();
+    const mouseEvents = await pressedButton.evaluateHandle(button => {
+      const events = [];
+      for (const type of ['mousedown', 'mouseup']) {
+        button.addEventListener(type, event => {
+          if (event.isTrusted) events.push([type, button.closest('#atkLastPurchaseUndo').dataset.atkLastFor]);
+        }, { once: true });
+      }
+      return events;
+    });
     await press(page);
+    expect(await mouseEvents.jsonValue()).toEqual([['mousedown', seqA]]);
     await buyWithoutPointer(page, 21);
     await expect(lastP(page)).toContainText('牛乳');
-    const b = await undoBtn(page).boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);   // the same button, now B's
+    const seqB = await lastP(page).getAttribute('data-atk-last-for');
+    expect(Number(seqB)).toBe(Number(seqA) + 1);
+    expect(await buysOf(page)).toEqual([]);
+    expect(await pressedButton.evaluate(button => button === document.querySelector('#atkLastPurchaseUndo [data-atk-last-undo]'))).toBe(true);
+    const undoHistory = () => page.evaluate(key => {
+      const history = JSON.parse(localStorage.getItem(key) || '[]');
+      return (Array.isArray(history) ? history : history.entries || []).filter(entry => entry.title === '「買った」を取り消し');
+    }, HISTORY);
+    expect(await undoHistory()).toEqual([]);
+    const point = await pressedButton.evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    });
+    await page.mouse.move(point.x, point.y);
+    const release = await pressedButton.evaluate((button, { x, y }) => ({
+      inViewport: x >= 0 && x < innerWidth && y >= 0 && y < innerHeight,
+      hit: button.contains(document.elementFromPoint(x, y)),
+    }), point);
+    expect(release).toEqual({ inViewport: true, hit: true });
     await page.mouse.up(); await page.waitForTimeout(800);
+    expect(await mouseEvents.jsonValue()).toEqual([['mousedown', seqA], ['mouseup', seqB]]);
     expect(await qtyOf(page, 1)).toBe(2); expect(await qtyOf(page, 2)).toBe(4);          // neither undone
+    expect(await buysOf(page)).toEqual([]);
+    expect(await undoHistory()).toEqual([]);
     await expect(page.locator('body')).toContainText('取り消していません');                 // told why, and B can still be undone on purpose
     await undoBtn(page).click(); await expect.poll(() => qtyOf(page, 1)).toBe(1); expect(await qtyOf(page, 2)).toBe(4);
+    expect(await buysOf(page)).toEqual([21]);
+    expect((await stored(page)).buys[0]).toMatchObject({ id: 21, stockId: 1, name: '牛乳', qty: 1, unit: '本' });
+    const undos = await undoHistory();
+    expect(undos).toHaveLength(1);
+    expect(undos[0].refs).toEqual([{ id: 21, kind: 'buy', name: '牛乳', unit: '本' }]);
     expect(page.__errors).toEqual([]);
   });
   for (const ev of ['atokore-page-changed', 'visibilitychange', 'pageshow']) test(`L2 press on A, the panel redraws (${ev}) before the release: A is undone once`, async ({ page }) => {
