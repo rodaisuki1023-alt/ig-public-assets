@@ -103,3 +103,84 @@ test('① a late cache write of this version that is older than the committed st
   expect(page.__errors).toEqual([]);
 });
 });
+
+async function delayFirstJournalRead(page) {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('__qaDelayedJournalRead')) return;
+    sessionStorage.setItem('__qaDelayedJournalRead', '1');
+    const get = IDBObjectStore.prototype.get;
+    let delay = true;
+    IDBObjectStore.prototype.get = function(key) {
+      const request = get.call(this, key);
+      if (delay && this.name === 'state' && this.transaction.mode === 'readonly') {
+        delay = false;
+        Object.defineProperty(request, 'onsuccess', {
+          set(listener) {
+            request.addEventListener('success', event => {
+              window.releaseInitialStockRead = () => listener.call(request, event);
+            }, { once: true });
+          },
+        });
+      }
+      return request;
+    };
+  });
+}
+
+test('an early stock edit cannot commit before the journal imports the saved stock', async ({ page }) => {
+  await delayFirstJournalRead(page);
+  await open(page, { [KEY]: baseState() });
+  await page.waitForFunction(() => typeof window.releaseInitialStockRead === 'function');
+  await go(page, 'stock');
+  const { shown, saved } = await page.evaluate(async () => {
+    adj(2, 1);
+    const shown = document.querySelector('#stockList [data-stock-id="2"] .qty b')?.textContent;
+    const earlyFlush = AtokoreJournal.flush();
+    // The IndexedDB read is held so a premature flush can finish before startup.
+    await Promise.race([earlyFlush, new Promise(resolve => setTimeout(resolve, 250))]);
+    window.releaseInitialStockRead();
+    await AtokoreJournal.ready;
+    await earlyFlush;
+    await AtokoreJournal.flush();
+    const saved = (await AtokoreJournal.readStored()).items.map(({ id, qty }) => [id, qty]);
+    return { shown, saved };
+  });
+  expect(shown).toBe('3袋');
+  expect(saved).toEqual([[1, 1], [2, 3], [3, 6]]);
+  await expect(page.locator('#stockList [data-stock-id="2"] .qty b')).toHaveText('3袋');
+  expect(page.__errors).toEqual([]);
+});
+
+test('multiple early edits survive startup and reload without dropping any collection', async ({ page }) => {
+  await delayFirstJournalRead(page);
+  await open(page, { [KEY]: baseState() });
+  await page.waitForFunction(() => typeof window.releaseInitialStockRead === 'function');
+  await go(page, 'stock');
+  const { shown, saved } = await page.evaluate(async () => {
+    adj(2, 1);
+    adj(2, 1);
+    adj(1, 1);
+    const shown = document.querySelector('#stockList [data-stock-id="2"] .qty b')?.textContent;
+    const earlyFlush = AtokoreJournal.flush();
+    // The IndexedDB read is held so a premature flush can finish before startup.
+    await Promise.race([earlyFlush, new Promise(resolve => setTimeout(resolve, 250))]);
+    window.releaseInitialStockRead();
+    await AtokoreJournal.ready;
+    await earlyFlush;
+    await AtokoreJournal.flush();
+    const saved = await AtokoreJournal.readStored();
+    return { shown, saved };
+  });
+  expect(shown).toBe('4袋');
+  const verify = state => {
+    expect(state.items.map(({ id, qty }) => [id, qty])).toEqual([[1, 2], [2, 4], [3, 6]]);
+    expect(state.buys).toEqual(baseState().buys);
+    expect(state.routines).toEqual(baseState().routines);
+  };
+  verify(saved);
+  await expect(page.locator('#stockList [data-stock-id="2"] .qty b')).toHaveText('4袋');
+  await page.reload();
+  await page.evaluate(() => AtokoreJournal.ready);
+  verify(await page.evaluate(() => AtokoreJournal.readStored()));
+  expect(page.__errors).toEqual([]);
+});

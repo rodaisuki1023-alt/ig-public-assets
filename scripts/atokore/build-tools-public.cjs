@@ -2,7 +2,7 @@
 /* v51 第18回 (local, nothing is published): turns the two free SEO tool drafts into a publish-ready copy for one
  * base URL, once publishing is approved. The drafts stay noindex in the repository; only the copy is indexable.
  *
- * Usage: node scripts/atokore/build-tools-public.cjs <https base URL ending with /> <out-dir> [--date=YYYY-MM-DD]
+ * Usage: node scripts/atokore/build-tools-public.cjs <https base URL ending with /> <out-dir> [--date=YYYY-MM-DD] [--app-url=https://app.example.org/]
  *
  * Output: hoikuen-mochimono/, omutsu-nokori/ and (第29回) odekake-mochimono/ (index, follow; canonical; og:*), the
  * shared scripts, sitemap.xml with those URLs, robots.txt pointing at it. The older combined draft (index.html: diaper, milk
@@ -25,7 +25,7 @@ const CSP = hashes => ["default-src 'self'", "script-src 'self' " + hashes.join(
   "connect-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", "object-src 'none'"].join('; ');
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
-function build(base, out, date, {operator, privacyUrl} = {}) {
+function build(base, out, date, {operator, privacyUrl, appUrl} = {}) {
   const problems = [];
   let url, privacy;
   try { url = new URL(base); } catch (_) {}
@@ -34,6 +34,11 @@ function build(base, out, date, {operator, privacyUrl} = {}) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date) problems.push('date must be a valid YYYY-MM-DD');
   if (typeof operator !== 'string' || !operator.trim() || operator.trim().length > 60 || /[\r\n]|https?:|@|未定|TODO|example|サンプル/i.test(operator)) problems.push('confirmed operator display is required');
   if (!privacy || privacy.protocol !== 'https:' || privacy.username || privacy.password || privacy.search || privacy.hash || !url || privacy.origin !== url.origin) problems.push('confirmed same-origin HTTPS privacy policy URL is required');
+  let app;
+  if (appUrl !== undefined) {
+    try { app = new URL(appUrl); } catch (_) {}
+    if (!app || app.protocol !== 'https:' || app.username || app.password || app.search || app.hash) problems.push('app URL must be HTTPS without credentials, query or fragment');
+  }
   if (problems.length) return { problems };
   const staged = new Map();
   for (const f of SHARED) staged.set(f, fs.readFileSync(path.join(SRC, f)));
@@ -50,6 +55,13 @@ function build(base, out, date, {operator, privacyUrl} = {}) {
       .replace(robots, '<meta name="robots" content="index,follow">\n<link rel="canonical" href="' + esc(url) + '">\n' +
         '<meta property="og:type" content="website">\n<meta property="og:url" content="' + esc(url) + '">\n' +
         '<meta property="og:title" content="' + esc(title || '') + '">\n<meta property="og:description" content="' + esc(desc || '') + '">');
+    // The drafts stay link-free; only the local build with an explicit destination adds a link.
+    if (app) {
+      const section = /<section[^>]*aria-labelledby="sApp">[\s\S]*?<\/section>/g;
+      if ([...html.matchAll(section)].length !== 1) problems.push(p + ': app section missing or ambiguous');
+      else html = html.replace(section, block => block.replace('（公開準備中）', '')
+        .replace('</section>', '<p><a style="display:inline-flex;align-items:center;min-width:44px;min-height:44px" href="' + esc(app.href) + '">あとこれを開く</a></p>\n</section>'));
+    }
     if (!html.includes('</body>')) problems.push(p + ': closing body missing');
     html = html.replace('</body>', '<footer><p>運営：' + esc(operator.trim()) + '</p><p><a style="display:inline-block;min-height:44px;line-height:44px" href="' + esc(privacy.href) + '">プライバシーポリシー・お問い合わせ</a></p></footer>\n</body>');
     staged.set(p + 'index.html', html);
@@ -86,7 +98,7 @@ function build(base, out, date, {operator, privacyUrl} = {}) {
       fs.mkdirSync(path.dirname(p), { recursive: true });
       fs.writeFileSync(p, value, { flag: 'wx' });
     }
-    fs.writeFileSync(path.join(target.work, 'BUILD-LOCAL-ONLY.json'), JSON.stringify({ base, date, operator, privacyUrl: privacy.href, note: 'Local candidate; publication not authorized' }), {flag:'wx'});
+    fs.writeFileSync(path.join(target.work, 'BUILD-LOCAL-ONLY.json'), JSON.stringify({ base, date, operator, privacyUrl: privacy.href, ...(app ? {appUrl:app.href} : {}), note: 'Local candidate; publication not authorized' }), {flag:'wx'});
     // Recheck before final rename; no existing directory may be overwritten.
     try { fs.lstatSync(out); throw Error('output already exists'); } catch(e) { if(e.code !== 'ENOENT') throw e; }
     target.commit();
@@ -97,9 +109,10 @@ function build(base, out, date, {operator, privacyUrl} = {}) {
 if (require.main === module) {
   const args = process.argv.slice(2), date = (args.find(a => a.startsWith('--date=')) || '').slice(7) || new Date().toISOString().slice(0, 10);
   const [base, out] = args.filter(a => !a.startsWith('--'));
-  if (!base || !out) { console.error('usage: build-tools-public.cjs <https base URL/> <out-dir> [--date=YYYY-MM-DD]'); process.exit(2); }
+  if (!base || !out) { console.error('usage: build-tools-public.cjs <https base URL/> <out-dir> [--date=YYYY-MM-DD] [--app-url=https://app.example.org/]'); process.exit(2); }
   const option = name => (args.find(a => a.startsWith('--'+name+'=')) || '').slice(name.length+3);
-  const r = build(base, out, date, {operator:option('operator'), privacyUrl:option('privacy-url')});
+  const appUrl = args.some(a => a.startsWith('--app-url=')) ? option('app-url') : undefined;
+  const r = build(base, out, date, {operator:option('operator'), privacyUrl:option('privacy-url'), appUrl});
   console.log(JSON.stringify(r, null, 1));
   if (r.problems.length) process.exit(1);
 }

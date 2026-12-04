@@ -87,3 +87,22 @@ test('Cloudflare static assets: _headers with a per-page CSP hash, assets-only w
   assert.equal(cfg.preview_urls, false);
   assert.deepEqual(fs.readFileSync(path.join(out, '.assetsignore'), 'utf8').trim().split('\n'), ['wrangler.jsonc', 'BUILD-LOCAL-ONLY.json', '.assetsignore']);
 });
+
+
+test('the optional app link is present once on each tool and omitted without an approved destination', () => {
+  const base = 'https://example.org/tools/', appUrl = 'https://app.example.org/';
+  const out = tmp(), defaultOut = tmp();
+  assert.deepEqual(build(base, out, '2026-12-01', { ...opts, appUrl }).problems, []);
+  assert.deepEqual(build(base, defaultOut, '2026-12-01', opts).problems, []);
+  for (const page of ['hoikuen-mochimono','omutsu-nokori','odekake-mochimono','milk-nokori','kyoudai-junbi']) {
+    const html = fs.readFileSync(path.join(out, page, 'index.html'), 'utf8');
+    assert.equal(html.split('href="' + appUrl + '"').length - 1, 1);
+    assert.match(html, /min-width:44px;min-height:44px" href="https:\/\/app\.example\.org\/"/);
+    assert.doesNotMatch(fs.readFileSync(path.join(defaultOut, page, 'index.html'), 'utf8'), /あとこれを開く/);
+  }
+  for (const bad of ['', 'http://app.example.org/', 'https://u:p@app.example.org/', 'https://app.example.org/?draft=1', 'https://app.example.org/#draft']) {
+    const rejected = tmp();
+    assert.ok(build(base, rejected, '2026-12-01', { ...opts, appUrl:bad }).problems.length);
+    assert.equal(fs.existsSync(rejected), false);
+  }
+});

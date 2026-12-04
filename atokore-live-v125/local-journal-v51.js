@@ -79,6 +79,7 @@ function applyAll(data,ops){const s=clone(data);for(const o of ops)if(o.t!=='rep
 
 // ---- state of this tab -------------------------------------------------------------------------------
 let db=null,active=false,failed=false,committed=null,pending=[],base=null,flushing=null,timer=null,leader=null;
+let initialized=false;
 const listeners=new Set();
 const channel=(()=>{try{return new root.BroadcastChannel('atokore-journal-v51')}catch(_){return null}})();
 function writeWal(){
@@ -172,9 +173,13 @@ function readCommitted(){
  });
 }
 function walKeys(){const store=ls();if(!store)return [];return Object.keys(store).filter(k=>k.startsWith(WAL_PREFIX))}
-function schedule(){clearTimeout(timer);timer=setTimeout(()=>{if(!flushing)void flushOnce();else void flush()},0)}
+function schedule(){
+ if(!initialized)return;   // init schedules any edits still pending after the saved state is imported
+ clearTimeout(timer);timer=setTimeout(()=>{if(!flushing)void flushOnce();else void flush()},0);
+}
 // Resolves when everything this tab recorded so far is committed (or the commit failed).
 async function flush(){
+ if(active&&!initialized)await ready;
  for(;;){
   if(!active||!db)return committed;
   if(flushing){await flushing;if(!pending.length||failed)return committed;continue}
@@ -272,7 +277,10 @@ async function init(){
   else committed=cur;
   // Operations of tabs that closed or crashed before committing (and this tab's from a previous load).
   const logs=[];
-  for(const k of walKeys()){try{const raw=store.getItem(k),w=JSON.parse(raw||'null');if(Array.isArray(w?.ops))logs.push({k,raw,ops:w.ops})}catch(_){}}
+  for(const k of walKeys()){
+   if(k===WAL_PREFIX+TAB)continue;   // this tab's early edits are already in pending
+   try{const raw=store.getItem(k),w=JSON.parse(raw||'null');if(Array.isArray(w?.ops))logs.push({k,raw,ops:w.ops})}catch(_){}
+  }
   if(logs.length){
    committed=await commit(logs.flatMap(l=>l.ops));
    // Only a log that did not change since it was read is removed: a tab still open may have added an
@@ -297,9 +305,12 @@ async function init(){
    const raw=store.getItem(KEY);
    if(store.getItem(SUM)!==digest(raw||''))try{store.setItem(OLD_TAB,raw)}catch(_){}
   }
-  const s=replayView();base=clone(s);assignMemory(s);
+  const s=replayView(),needsRedraw=!same(memory(),s);
+  base=clone(s);assignMemory(s);
+  initialized=true;
   if(pending.length)schedule();else writeCache(s,{onlyIfPresent:true});
-  setTimeout(()=>{try{root.render?.()}catch(_){}} ,0);
+  // Keep the rendered controls mounted when the journal confirms the state already on screen.
+  if(needsRedraw)setTimeout(()=>{try{root.render?.()}catch(_){}} ,0);
   channel&&(channel.onmessage=e=>{if(e.data?.tab!==TAB)void refreshFromOther()});
   // A write of the data key by another tab: if it carries no revision mark it is an older version's write.
   root.addEventListener?.('storage',e=>{
