@@ -184,3 +184,68 @@ test('multiple early edits survive startup and reload without dropping any colle
   verify(await page.evaluate(() => AtokoreJournal.readStored()));
   expect(page.__errors).toEqual([]);
 });
+
+test('interrupted first migration replays early stock changes exactly once', async ({ page }) => {
+  await delayFirstJournalRead(page);
+  await open(page, { [KEY]: baseState() });
+  await page.waitForFunction(() => typeof window.releaseInitialStockRead === 'function');
+  await go(page, 'stock');
+  await page.evaluate(() => { adj(2, 1); adj(1, 1); adj(2, 1); });
+  await expect(page.locator('#stockList [data-stock-id="2"] .qty b')).toHaveText('4袋');
+  // Abort the first load with edits in the cache and WAL, before IndexedDB can be seeded.
+  await page.reload();
+  expect(await page.evaluate(() => AtokoreJournal.ready)).toBe(true);
+  const saved = await page.evaluate(() => AtokoreJournal.readStored());
+  expect(saved.items.map(({ id, qty }) => [id, qty])).toEqual([[1, 2], [2, 4], [3, 6]]);
+  expect(saved.buys).toEqual(baseState().buys);
+  expect(saved.routines).toEqual(baseState().routines);
+  await page.reload();
+  expect(await page.evaluate(() => AtokoreJournal.ready)).toBe(true);
+  expect(await page.evaluate(() => AtokoreJournal.readStored())).toEqual(saved);
+});
+
+test('an unseeded legacy interruption keeps its cache and WAL instead of applying an ambiguous edit', async ({ page }) => {
+  await delayFirstJournalRead(page);
+  const state = baseState();
+  state.items.find(item => item.id === 2).qty = 3;
+  const legacyKey = KEY + ':wal:legacy-fixture';
+  const legacy = { tab: 'legacy-fixture', at: Date.now(), ops: [
+    { id: 'legacy-op', c: 'items', r: '2', t: 'add', f: 'qty', d: 1 },
+  ] };
+  await open(page, { [KEY]: state, [legacyKey]: legacy });
+  await page.waitForFunction(() => typeof window.releaseInitialStockRead === 'function');
+  await page.evaluate(() => adj(2, 1));
+  await expect(page.locator('#atkSafetyBanner')).toContainText('保存できませんでした');
+  expect(await page.evaluate(async () => {
+    window.releaseInitialStockRead();
+    return AtokoreJournal.ready;
+  })).toBe(false);
+  const preserved = await page.evaluate(({ key, wal }) => ({
+    cache: JSON.parse(localStorage.getItem(key)),
+    log: JSON.parse(localStorage.getItem(wal)),
+    seed: localStorage.getItem(key + ':journal-seed-v51'),
+  }), { key: KEY, wal: legacyKey });
+  expect(preserved).toEqual({ cache: state, log: legacy, seed: null });
+});
+
+test('legacy direct saves refuse and preserve the previous cache if writing the WAL fails', async ({ page }) => {
+  await delayFirstJournalRead(page);
+  await open(page, { [KEY]: baseState() });
+  await page.waitForFunction(() => typeof window.releaseInitialStockRead === 'function');
+  const outcome = await page.evaluate(key => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(k, v) {
+      if (k.startsWith(key + ':wal:')) throw new Error('synthetic WAL quota');
+      return write.call(this, k, v);
+    };
+    const draft = JSON.parse(localStorage.getItem(key));
+    draft.items.find(item => item.id === 2).qty = 9;
+    try { localStorage.setItem(key, JSON.stringify(draft)); return 'accepted'; }
+    catch { return 'refused'; }
+  }, KEY);
+  expect(outcome).toBe('refused');
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)), KEY)).toEqual(baseState());
+  await page.reload();
+  expect(await page.evaluate(() => AtokoreJournal.ready)).toBe(true);
+  expect(await page.evaluate(() => AtokoreJournal.readStored())).toEqual(baseState());
+});
