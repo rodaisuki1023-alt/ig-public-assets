@@ -249,20 +249,27 @@ doc.addEventListener('visibilitychange',()=>{if(doc.visibilityState==='visible')
 root.addEventListener?.('pageshow',()=>applyConfirmedRepairs());
 // 第61回 (Muse C-1): a fast double tap on 「✓ 買った」 must buy once. After the first tap the row leaves the list and the
 // undo bar / last-purchase panel or the next row's 「買った」 can land under the same finger, so the second tap undid the
-// purchase or bought another product (reproduced at 80/250/500 ms on L). For a short time after a purchase made by a
-// pointer, a pointer click on the SAME spot is not delivered. Only that spot and only pointer input: keyboard and
-// assistive-technology activations (detail 0) still undo at once, other places on the screen still work, and a
-// deliberate tap after the guard (buying the next row, or 元に戻す) works as before. The guard is longer than the 500 ms
-// double tap Muse measured, short enough not to feel like a lock.
+// purchase or bought another product (reproduced at 80/250/500 ms on L). For a short time after a purchase, a second
+// activation on the SAME spot that is a bounce is not delivered: a touch tap, or the second click of a real mouse
+// double-click (detail 2+). Separate mouse clicks, keyboard and assistive-technology activations (detail 0) still act at
+// once, other places on the screen still work, and a deliberate tap after the guard (buying the next row, or 元に戻す)
+// works as before. The guard is longer than the 500 ms double tap Muse measured, short enough not to feel like a lock.
 const TAP_GUARD_MS=800,TAP_GUARD_PX=48;
-let tapNow=null,tapGuard=null;
+let tapNow=null,tapGuard=null,lastTouch=0;
+// The input that produced a click: a touch is seen as pointerdown(pointerType touch) or touchstart just before it.
+root.addEventListener?.('pointerdown',e=>{if(e.pointerType==='touch')lastTouch=Date.now()},true);
+root.addEventListener?.('touchstart',()=>{lastTouch=Date.now()},{capture:true,passive:true});
+// A bounce is the same finger again (a touch after a purchase made by touch) or the second click of one mouse
+// double-click; a mouse purchase followed by a touch, or the other way round, is two deliberate actions.
+const isTouch=()=>Date.now()-lastTouch<1000;
+const bounce=e=>e.detail>0&&(e.detail>=2||(tapGuard.touch&&isTouch()));
 root.addEventListener?.('click',e=>{
- if(e.detail>0&&tapGuard&&Date.now()<tapGuard.until&&Math.hypot(e.clientX-tapGuard.x,e.clientY-tapGuard.y)<=TAP_GUARD_PX){
+ if(tapGuard&&Date.now()<tapGuard.until&&bounce(e)&&Math.hypot(e.clientX-tapGuard.x,e.clientY-tapGuard.y)<=TAP_GUARD_PX){
   e.preventDefault();e.stopImmediatePropagation();tapNow=null;return;
  }
- tapNow=e.detail>0?{x:e.clientX,y:e.clientY,t:Date.now()}:null;
+ tapNow=e.detail>0?{x:e.clientX,y:e.clientY,t:Date.now(),touch:isTouch()}:null;
 },true);
-function guardSameSpot(){if(tapNow&&Date.now()-tapNow.t<1000)tapGuard={x:tapNow.x,y:tapNow.y,until:Date.now()+TAP_GUARD_MS}}
+function guardSameSpot(){if(tapNow&&Date.now()-tapNow.t<1000)tapGuard={x:tapNow.x,y:tapNow.y,touch:tapNow.touch,until:Date.now()+TAP_GUARD_MS}}
 function offerUndo(label,run){
  clearUndo();root.AtokoreNotices.hide();undo=run;
  const node=doc.createElement('div');node.id='atkUndoBar';node.className='atk-undo-bar';

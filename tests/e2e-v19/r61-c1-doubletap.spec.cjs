@@ -1,4 +1,4 @@
-// 第61回 Muse C-1: a fast double tap on 「✓ 買った」 by real coordinates must purchase exactly once — the second tap
+// 第61回 Muse C-1: a fast double tap (or a mouse double-click) on 「✓ 買った」 by real coordinates must purchase exactly once — the second tap
 // must neither undo the purchase (undo control appearing under the finger) nor buy the next row that slides up.
 const { test, expect } = require('@playwright/test');
 const { open, go, stored, baseState, KEY } = require('./helpers.cjs');
@@ -22,7 +22,10 @@ for (const width of WIDTHS) for (const gap of GAPS) for (const mode of ['touch',
         await page.waitForTimeout(100);
         const b = await btn.boundingBox(); const x = b.x + b.width / 2, y = b.y + b.height / 2;
         const before = await snap(page);
-        const tap = async () => { if (mode === 'touch') await page.touchscreen.tap(x, y); else await page.mouse.click(x, y); };
+        // touch: two separate taps (iOS reports each tap as detail 1). mouse: a real double-click — the operating system
+        // counts the second click as the second of a double-click (detail 2); separate slower clicks are deliberate.
+        let n = 0;
+        const tap = async () => { n++; if (mode === 'touch') await page.touchscreen.tap(x, y); else { await page.mouse.move(x, y); await page.mouse.down({ clickCount: n }); await page.mouse.up({ clickCount: n }); } };
         await tap(); await page.waitForTimeout(gap); const hit = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.id || '') + '|' + (e.className || '') + '|' + (e.textContent || '').trim().slice(0, 20) : null; }, [x, y]); await tap();
         await page.waitForTimeout(400);
         const after = await snap(page);
