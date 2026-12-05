@@ -174,7 +174,7 @@ const NOT_CHANGED='（何も変更していません。以前の「復元前に�
 function refusalMessage(e,what){
  const code=e&&e.code;
  if(code==='conflict')return '確認している間に、ほかの画面などで内容が保存されたため、'+what+'を中止しました'+NOT_CHANGED+'。もう一度お試しください。';
- if(code==='post-pending')return '前回の復元の仕上げ（写真・変更履歴の反映）が終わっていないため、'+what+'を中止しました'+NOT_CHANGED+'。再読み込みしてからお試しください。';
+ if(code==='post-pending')return '前回の復元の仕上げ（写真・変更履歴の反映）が終わっていないため、'+what+'を中止しました'+NOT_CHANGED+'。仕上げを続けています。画面上部に案内が出たときはそれに従い、出ないときはもう一度お試しください。';
  if(code==='pending'||code==='failed')return '保存待ちの変更を確定できないため、'+what+'を中止しました'+NOT_CHANGED+'。空き容量を確認してから再読み込みしてください。';
  if(code==='revoked')return '写真の準備データが整理されたため、'+what+'を中止しました'+NOT_CHANGED+'。もう一度お試しください。';
  if(code==='inactive')return 'この端末では保存領域（IndexedDB）を使えないため、'+what+'できません'+NOT_CHANGED+'。';
@@ -259,9 +259,13 @@ const STAGE_LEASE_MS=10*60*1000;   // an older-version tab (no lock) finishes a 
 let localChain=Promise.resolve();
 function withLock(name,fn){
  const locks=root.navigator?.locks;
- if(locks?.request)return locks.request(name,{mode:'exclusive'},()=>fn());
- // No Web Locks (very old browsers): one at a time within this tab; across tabs the generation fences still apply.
- const run=localChain.then(()=>fn());localChain=run.catch(()=>{});return run;
+ const local=()=>{const run=localChain.then(()=>fn());localChain=run.catch(()=>{});return run};
+ if(!locks?.request)return local();
+ // No Web Locks (very old browsers), or the request itself refused (e.g. a sandboxed document): one at a time within
+ // this tab; across tabs the generation fences still apply. A failure of fn itself is passed on, never retried.
+ let started=false;
+ let req;try{req=locks.request(name,{mode:'exclusive'},()=>{started=true;return fn()})}catch(e){return local()}
+ return Promise.resolve(req).catch(e=>{if(started)throw e;root.console?.error?.('あとこれ: Web Locks を使えません',e);return local()});
 }
 let acceptMissingFor=null;
 async function rollForward(){return withLock(POST_LOCK,rollForwardLocked)}
@@ -280,13 +284,8 @@ async function rollForwardLocked(){
   }
   else if(post.photos==='undo'&&photos?.undoRestorePhotos)outcome=await photos.undoRestorePhotos(post.undoOf,post.rev);
  }catch(e){photoProblem=true;root.console?.error?.('あとこれ: 復元した写真の反映',e)}
- if(outcome==='missing'){
-  // The staged photos of this restore are gone. The post-commit work is NOT marked done: the record stays, the earlier
-  // photos stay as they are, and the person decides (finishWithoutPhotos) — never silently.
-  finishing='photo-missing';showState();
-  banner('在庫・買い物リスト・いつものリストは保存を確定しました。復元する写真のデータが見つからないため、写真の反映を止めています。今の写真はそのままです。','error');
-  return 'photo-missing';
- }
+ // A photo step the record asks for but this page cannot run (photo module not loaded) is not done: kept pending.
+ if(outcome===null&&(post.photos==='activate'||post.photos==='undo'))photoProblem=true;
  if(outcome==='stale'){
   // A newer photo step is already recorded than this post record. Nothing is changed. When the record is no longer
   // this operation's, a newer one already finished it (a delayed worker without Web Locks): not an error, not done.
@@ -296,16 +295,29 @@ async function rollForwardLocked(){
   root.console?.error?.('あとこれ: 復元の仕上げの順序が一致しません',post.opId,post.rev);
   finishing='failed';showState();return 'stale';
  }
- if(Object.prototype.hasOwnProperty.call(post,'history')){
+ // History (H62-2 generation fence). Every post record advances HISTORY_GEN, with or without a history of its own, and
+ // a record's history is written at most once: a record whose revision is not newer than HISTORY_GEN is already
+ // written (or older), so a retry, a delayed worker or the later photo-missing finish never overwrites what the person
+ // changed in the history since. Written BEFORE a photo-missing stop, so the committed history is never held back.
+ {
   const store=storage();
   try{
    const gen=Number(store.getItem(HISTORY_GEN))||0;
-   if(!(Number.isSafeInteger(post.rev)&&gen>post.rev)){
-    if(post.history===null)store.removeItem(HISTORY);
-    else{store.setItem(HISTORY,post.history);if(store.getItem(HISTORY)!==post.history)throw Error('verify')}
+   if(!(Number.isSafeInteger(post.rev)&&gen>=post.rev)){
+    if(Object.prototype.hasOwnProperty.call(post,'history')){
+     if(post.history===null)store.removeItem(HISTORY);
+     else{store.setItem(HISTORY,post.history);if(store.getItem(HISTORY)!==post.history)throw Error('verify')}
+    }
     if(Number.isSafeInteger(post.rev))store.setItem(HISTORY_GEN,String(post.rev));
    }
   }catch(e){historyProblem=true;root.console?.error?.('あとこれ: 復元した変更履歴の保存',e)}
+ }
+ if(outcome==='missing'){
+  // The staged photos of this restore are gone. The post-commit work is NOT marked done: the record stays, the earlier
+  // photos stay as they are, and the person decides (finishWithoutPhotos) — never silently.
+  finishing='photo-missing';showState();
+  banner('在庫・買い物リスト・いつものリスト'+(historyProblem?'':'と変更履歴')+'は保存を確定しました。復元する写真のデータが見つからないため、写真の反映を止めています。今の写真はそのままです。','error');
+  return 'photo-missing';
  }
  if(photoProblem||historyProblem){
   finishing='failed';showState();
@@ -391,6 +403,9 @@ async function applyRestore(parsed,ifRev){
      post:{photos:photosApi()?.activateRestore?'activate':'none',...(parsed.history?{history:JSON.stringify(parsed.history)}:{})}});
    }catch(e){
     root.console?.error?.('あとこれ: 復元の確定',e);
+    // Another restore is still being finished: finish it here too, so this tab shows its state (and, when its
+    // photos are missing, the 「写真を除いて仕上げる」 way out) instead of only "try again".
+    if(e&&e.code==='post-pending')rollForward().catch(err=>root.console?.error?.('あとこれ: 復元の仕上げ',err));
     // Only THIS restore's staged photos, and only once the journal says it can never commit (H62-1).
     await releaseStage(op,true).catch(err=>root.console?.error?.('あとこれ: 写真の準備データの整理',err));
     banner(refusalMessage(e,'復元'),'error');return false;
@@ -423,12 +438,12 @@ async function undoRestoreConfirmed(saved,ifRev){
  const j=J(),op=uid();
  wholeBusy=op;showState();
  try{await j.undoWhole({opId:op,undoId:saved.opId,ifRev})}
- catch(e){root.console?.error?.('あとこれ: 復元前に戻す',e);banner(refusalMessage(e,'復元前に戻す操作'),'error');return false}
+ catch(e){root.console?.error?.('あとこれ: 復元前に戻す',e);if(e&&e.code==='post-pending')rollForward().catch(err=>root.console?.error?.('あとこれ: 復元の仕上げ',err));banner(refusalMessage(e,'復元前に戻す操作'),'error');return false}
  finally{wholeBusy=null;showState()}
  try{root.render?.()}catch(e){}
  root.closeM?.();
  const finished=await rollForward();
- if(finished==='done'||finished==='none')banner('復元前の状態に戻しました（保存を確定しました）。','info');
+ if(finished==='done'||finished==='none'||finished==='superseded')banner('復元前の状態に戻しました（保存を確定しました）。','info');
  return true;
 }
 // An older version kept the undo copy in localStorage. It is imported into the journal once (only when no copy is

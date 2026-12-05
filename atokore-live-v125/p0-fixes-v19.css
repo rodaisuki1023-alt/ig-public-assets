@@ -66,6 +66,8 @@ body .atk-edit-form{clear:both;padding-top:4px}
 .atk-save-stopped[hidden]{display:none}
 .atk-save-stopped-text{flex:1 1 12em;margin:0;min-width:0;overflow-wrap:anywhere}
 .atk-save-stopped-action{flex:1 0 auto;min-height:44px;padding:0 14px;border:1.5px solid currentColor;border-radius:10px;background:#fff;color:inherit;font:inherit;font-weight:800}
+/* 第63回: a long action label (「写真を除いて仕上げる」 at text 200%, 320 px) wraps inside the warning instead of widening the page. */
+.atk-save-stopped-action{max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
 .atk-save-state{margin:4px 0 8px;font-size:12px;color:#5B6472;font-weight:700}
 
 /* 5) Backup card and sheet */

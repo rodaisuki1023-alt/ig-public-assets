@@ -13,6 +13,9 @@ const dataB = baseState({ items: [{ id: 4, name: '牛乳', cat: '食料品', qty
 const backup = (data, history, photo) => JSON.stringify({ app: 'atokore', format: 2, data, history: [{ title: history }], photos: [photo] });
 const FILE_A = backup(dataA, 'history A', { id: '3', name: '卵', unit: '個', jpeg: Buffer.from(A_BYTES).toString('base64') });
 const FILE_B = backup(dataB, 'history B', { id: '4', name: '牛乳', unit: '本', jpeg: Buffer.from(B_BYTES).toString('base64') });
+// A backup with neither a history nor photos (format 2 without the optional parts).
+const dataN = baseState({ items: [{ id: 5, name: 'おしりふき', cat: 'ベビー', qty: 3, unit: 'パック' }], buys: [], routines: [] });
+const FILE_NOHIST = JSON.stringify({ app: 'atokore', format: 2, data: dataN });
 const HISTORY_BEFORE = JSON.stringify([{ title: 'synthetic previous history' }]);
 const fixture = { [KEY]: baseState(), [HISTORY]: [{ title: 'synthetic previous history' }] };
 
@@ -26,6 +29,12 @@ async function harness(page) {
     window.__wrap = (obj, fn, name) => {
       const real = window[obj], copy = { ...real };
       copy[fn] = async (...a) => { window.__hits[name] = (window.__hits[name] || 0) + 1; const g = window.__gates[name]; if (g) await g.p; return real[fn](...a); };
+      window[obj] = copy;
+    };
+    // Pauses AFTER the real call returned (a worker that did its photo step and has not yet written the history).
+    window.__wrapAfter = (obj, fn, name) => {
+      const real = window[obj], copy = { ...real };
+      copy[fn] = async (...a) => { const r = await real[fn](...a); window.__hits[name] = (window.__hits[name] || 0) + 1; const g = window.__gates[name]; if (g) await g.p; return r; };
       window[obj] = copy;
     };
     window.__prep = async text => { window.__parsed = AtokoreDataSafety.parseBackup(text); window.__rev = await AtokoreJournal.wholeRev(); return window.__rev; };
@@ -89,5 +98,5 @@ async function photoStore(page, edit) {
 }
 // Every tab of the context runs without Web Locks (very old browsers): only the generation fences protect.
 async function withoutLocks(context) { await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'locks', { configurable: true, get() { return undefined; } }); }); }
-module.exports = { PHOTO_DB, JPEG, SEED_KEY, SEED, EGG_KEY, MILK_KEY, A_BYTES, B_BYTES, dataA, dataB, FILE_A, FILE_B, HISTORY_BEFORE, fixture,
+module.exports = { PHOTO_DB, JPEG, SEED_KEY, SEED, EGG_KEY, MILK_KEY, A_BYTES, B_BYTES, dataA, dataB, dataN, FILE_A, FILE_B, FILE_NOHIST, HISTORY_BEFORE, fixture,
   harness, hit, result, tab, settled, started, seedPhoto, snap, evidence, begin, undoInUi, photoStore, withoutLocks, open, go, baseState, KEY, HISTORY, appConfirm };
