@@ -1,0 +1,78 @@
+# 第30回 (第32回: + milk refill and siblings tools; 第35回: + receipt ledger and tool storage): the independent Draft PR for the free tools, the demand-validation drafts and the paid-candidate list
+# (based on #120's 8568b9f). It deploys nothing and reads no secret. The E2E specs (free tools included) are collected
+# by the v19 workflow (Chromium and WebKit); this job pins the changed files and runs the unit tests that no other
+# workflow lists. 第59回: + restore-failure data protection, recovery-sheet UX (CSS) and their tests.
+name: Atokore tools and validation (r30)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/atokore-tools-validation-r30.yml'
+permissions:
+  contents: read
+concurrency:
+  group: atokore-tools-validation-r30-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  unit:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'claude/atokore-v51-r30-tools-validation' && github.event.pull_request.base.ref == 'claude/atokore-v51-r25-stock-rows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Only the approved files differ from 8568b9f (no trial Worker, no auth code, no secrets)
+        run: |
+          test "${{ github.event.pull_request.base.sha }}" = 8568b9f2a5b526b70f3c8263aa8c331d55db55a6
+          git merge-base --is-ancestor 8568b9f2a5b526b70f3c8263aa8c331d55db55a6 HEAD
+          actual="$(git diff --name-only 8568b9f2a5b526b70f3c8263aa8c331d55db55a6 HEAD | LC_ALL=C sort)"
+          expected="$(printf '%s\n' '.github/workflows/atokore-tools-validation-r30.yml' 'atokore-live-v125/data-safety-v19.js' 'atokore-live-v125/entitlements-v51.js' 'atokore-live-v125/family-trial-v51.js' 'atokore-live-v125/index.html' 'atokore-live-v125/local-journal-v51.js' 'atokore-live-v125/notify-policy-v51.js' 'atokore-live-v125/onboarding-v39.js' 'atokore-live-v125/p0-fixes-v19.css' 'atokore-live-v125/polish-v44.js' 'atokore-live-v125/prep-sets-v51.js' 'atokore-live-v125/service-worker.js' 'atokore-live-v125/stock-levels-ui-v51.js' 'atokore-live-v125/stock-levels-v51.css' 'atokore-live-v125/stock-levels-v51.js' 'atokore-tools-v51/hoikuen-mochimono/index.html' 'atokore-tools-v51/kyoudai-junbi/index.html' 'atokore-tools-v51/milk-nokori/index.html' 'atokore-tools-v51/odekake-mochimono/index.html' 'atokore-tools-v51/omutsu-nokori/index.html' 'atokore-tools-v51/tools-calc-v51.js' 'atokore-tools-v51/tools-list-v51.js' 'atokore-tools-v51/tools-outing-v51.js' 'atokore-tools-v51/tools-siblings-v51.js' 'atokore-tools-v51/tools-store-v51.js' 'atokore-validation-v51/hoju/index.html' 'atokore-validation-v51/index.html' 'atokore-validation-v51/junbi/index.html' 'atokore-validation-v51/validation-core-v51.js' 'atokore-validation-v51/validation-store-v51.js' 'atokore-validation-v51/validation-v51.css' 'scripts/atokore/build-tools-public.cjs' 'scripts/atokore/consumption-trial.cjs' 'scripts/atokore/out-guard.cjs' 'scripts/atokore/validation-receipt.cjs' 'scripts/atokore/validation-roster-summary.cjs' 'scripts/atokore/validation-summary.cjs' 'tests/atokore-add-clarity-v18.test.cjs' 'tests/atokore-baby-focus-v17.test.cjs' 'tests/atokore-backup-ux-r59.test.cjs' 'tests/atokore-consumption-trial.test.cjs' 'tests/atokore-distinct-icons.test.cjs' 'tests/atokore-edit-after-add.test.cjs' 'tests/atokore-entitlements-v51.test.cjs' 'tests/atokore-free-tools-v51.test.cjs' 'tests/atokore-journal-recovery-export.test.cjs' 'tests/atokore-mobile-dom.test.cjs' 'tests/atokore-quick-add.test.cjs' 'tests/atokore-restore-failure-r59.test.cjs' 'tests/atokore-routine-catalog-v20.test.cjs' 'tests/atokore-stock-levels-v51.test.cjs' 'tests/atokore-tools-milk-siblings-v51.test.cjs' 'tests/atokore-tools-outing-v51.test.cjs' 'tests/atokore-tools-public-build.test.cjs' 'tests/atokore-tools-store-v51.test.cjs' 'tests/atokore-validation-receipt-v51.test.cjs' 'tests/atokore-validation-roster.test.cjs' 'tests/atokore-validation-summary.test.cjs' 'tests/e2e-v19/family-trial-v51.spec.cjs' 'tests/e2e-v19/free-tools-v51.spec.cjs' 'tests/e2e-v19/journal-v51.spec.cjs' 'tests/e2e-v19/onboarding-v39.spec.cjs' 'tests/e2e-v19/prep-sets-v51.spec.cjs' 'tests/e2e-v19/r57-recovery-acceptance.spec.cjs' 'tests/e2e-v19/r59-ux.spec.cjs' 'tests/e2e-v19/server.cjs' 'tests/e2e-v19/speed-v51.spec.cjs' 'tests/e2e-v19/stock-levels-v51.spec.cjs' 'tests/e2e-v19/undo-race-v51.spec.cjs' 'tests/e2e-v19/undo-safety-v51.spec.cjs' 'tests/e2e-v19/undo-touch-v51.spec.cjs' 'tests/household/emulator.cjs' | LC_ALL=C sort)"
+          test "$actual" = "$expected"
+          # (an inverted command does not stop the step under errexit, so fail explicitly; this file itself is skipped)
+          if git diff 8568b9f2a5b526b70f3c8263aa8c331d55db55a6 HEAD -- . ':!.github/workflows/atokore-tools-validation-r30.yml' | grep -nE 'workers\.dev|TRIAL_PASSPHRASE|TRIAL_SIGNING_KEY|sb_secret_'; then exit 1; fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install test tools (pinned versions)
+        run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 acorn@8.18.0 jpeg-js@0.4.4
+      - name: Free tools, publish copy, demand validation totals, paid-candidate list
+        run: |
+          node --test tests/atokore-free-tools-v51.test.cjs tests/atokore-tools-outing-v51.test.cjs tests/atokore-tools-milk-siblings-v51.test.cjs tests/atokore-tools-public-build.test.cjs
+          node --test tests/atokore-validation-summary.test.cjs tests/atokore-validation-roster.test.cjs tests/atokore-validation-receipt-v51.test.cjs tests/atokore-entitlements-v51.test.cjs tests/atokore-tools-store-v51.test.cjs
+      - name: Whole unit suite (the regression of the cache version and everything else)
+        run: node --test tests/*.test.cjs
+  bundle-regression:
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
+      options: --shm-size=1gb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned test tools
+        run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 acorn@8.18.0 jpeg-js@0.4.4
+      - name: Bundled ordinary regression, including free tools and demand validation
+        env:
+          E2E_BUNDLE: chunks
+          E2E_BUNDLE_CSS: '1'
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          export E2E_ACORN="$(node -p 'require.resolve("acorn")')"
+          npx --no-install playwright test -c tests/e2e-v19/playwright.config.cjs --project="$BROWSER" household-google-v40 household-sync-v37
+          npx --no-install playwright test -c tests/e2e-v19/playwright.config.cjs --project="$BROWSER" --grep-invert 'household-(google-v40|sync-v37)\.spec\.cjs'

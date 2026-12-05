@@ -134,17 +134,62 @@ function renderLastPurchase(){
  const live=lastPurchase&&(lastBusy||withinUndo(lastPurchase.at));
  if(!live){if(lastPurchase&&undo===lastPurchase.run)clearUndo();lastPurchase=null}
  if(!anchor||!live){b?.remove();return}
- if(!b){b=doc.createElement('div');b.id='atkLastPurchaseUndo';b.className='atk-last-purchase';anchor.before(b)}
+ // 第38回: the panel is built once and then only updated. Rebuilding it with innerHTML replaced the 取り消す button, so a
+ // redraw between the press and the release (the minute tick, a return to the app) lost the tap: no click reached it.
+ if(!b){b=doc.createElement('div');b.id='atkLastPurchaseUndo';b.className='atk-last-purchase';
+  const k=doc.createElement('button');k.type='button';k.setAttribute('data-atk-last-undo','');b.append(doc.createElement('span'),k);anchor.before(b)}
  // Which purchase this panel is (Work 7th, WebKit): A's late answer can never redraw it as A.
  b.dataset.atkLastFor=String(lastPurchase.seq);
  const e=elapsed(lastPurchase.at),min=Math.max(1,Math.round(e/60000));
- b.innerHTML='<span>直前の「買った」：'+esc(lastPurchase.label)+'（約'+min+'分前・あと'+Math.max(1,Math.ceil((LAST_PURCHASE_MS-e)/60000))+'分取り消せます）</span><button type="button" data-atk-last-undo'+(lastBusy?' disabled':'')+'>'+(lastBusy?'取り消し中…':'取り消す')+'</button>'+(lastPurchase.error?'<p role="alert">'+esc(lastPurchase.error)+'</p>':'');
+ const label=b.querySelector('span'),k=b.querySelector('[data-atk-last-undo]');
+ // 第41回 (WebKit CI): write a text only when it changes. Assigning textContent replaces the text node even when the text
+ // is the same, and WebKit does not deliver a click whose pressed node was removed: a redraw during a press lost the tap.
+ const setText=(el,t)=>{if(el.textContent!==t)el.textContent=t};
+ setText(label,'直前の「買った」：'+lastPurchase.label+'（約'+min+'分前・あと'+Math.max(1,Math.ceil((LAST_PURCHASE_MS-e)/60000))+'分取り消せます）');
+ if(k.disabled!==lastBusy)k.disabled=lastBusy;setText(k,lastBusy?'取り消し中…':'取り消す');
+ let alert=b.querySelector('p[role="alert"]');
+ if(lastPurchase.error){if(!alert){alert=doc.createElement('p');alert.setAttribute('role','alert');b.append(alert)}setText(alert,lastPurchase.error)}else alert?.remove();
  // Redraw at the deadline (and each minute for the label). Timers stall in the background, so
  // returning to the page also redraws (visibilitychange/pageshow below), and the start re-checks.
  if(!lastBusy)lastTimer=setTimeout(renderLastPurchase,Math.max(50,Math.min(60000,LAST_PURCHASE_MS-e)));
 }
+// 第39回 / 第40回: the button is reused across redraws (第38回), so a click must be tied to the purchase it was PRESSED on.
+// Presses come from Pointer Events only (pointerId, pointerType). On touch, the compatibility mousedown/mouseup arrive
+// only after the finger is lifted, so a mousedown must never re-target a press (第39回 C did, and B was undone: found by
+// the coordinator's touch check). Browsers without Pointer Events use touch events, and a mousedown right after a touch is
+// ignored. A keyboard or assistive-technology activation (detail 0, no press) acts on the purchase shown.
+const HAS_POINTER=typeof root.PointerEvent==='function';
+let presses=[],lastTouchAt=0;   // {id, seq, up, cancelled}: presses made on the 取り消す button since its last click
+function pressDown(id,e){
+ presses=presses.filter(p=>!p.up);   // a released press that got no click (the finger slid off) is forgotten
+ if(e.target?.closest?.('[data-atk-last-undo]'))presses.push({id,seq:lastPurchase?lastPurchase.seq:null,up:false,cancelled:false});
+}
+function pressEnd(id,cancelled){for(const p of presses)if(p.id===id){p.up=true;if(cancelled)p.cancelled=true}}
+if(HAS_POINTER){
+ doc.addEventListener('pointerdown',e=>pressDown('p'+e.pointerId,e),true);
+ doc.addEventListener('pointerup',e=>pressEnd('p'+e.pointerId,false),true);
+ doc.addEventListener('pointercancel',e=>pressEnd('p'+e.pointerId,true),true);
+}else{
+ doc.addEventListener('touchstart',e=>{lastTouchAt=Date.now();for(const t of e.changedTouches||[])pressDown('t'+t.identifier,e)},true);
+ doc.addEventListener('touchend',e=>{lastTouchAt=Date.now();for(const t of e.changedTouches||[])pressEnd('t'+t.identifier,false)},true);
+ doc.addEventListener('touchcancel',e=>{for(const t of e.changedTouches||[])pressEnd('t'+t.identifier,true)},true);
+ doc.addEventListener('mousedown',e=>{if(Date.now()-lastTouchAt>=1000)pressDown('m',e)},true);
+ doc.addEventListener('mouseup',()=>pressEnd('m',false),true);
+}
+// 'ok' only when every press behind a physical click was made on `lp` and none was cancelled. A click whose press is
+// unknown, cancelled or made on another purchase undoes nothing (the safe side: the person taps again).
+function pressVerdict(e,lp){
+ const mine=presses;presses=[];
+ if(e.detail===0)return 'ok';
+ if(!mine.length)return 'unknown';
+ if(mine.some(p=>p.cancelled))return 'cancelled';
+ return mine.every(p=>p.seq===lp.seq)?'ok':'changed';
+}
 doc.addEventListener('click',async e=>{
  const t=e.target.closest?.('[data-atk-last-undo]');const lp=lastPurchase;if(!t||!lp||lp.busy)return;
+ const verdict=pressVerdict(e,lp);
+ if(verdict==='changed'){message('表示が「'+lp.label+'」に変わったため、取り消していません。取り消す場合は、もう一度押してください。');return}
+ if(verdict!=='ok'){if(verdict==='unknown')message('取り消していません。取り消す場合は、もう一度押してください。');return}
  if(!withinUndo(lp.at)){renderLastPurchase();message(EXPIRED_TEXT);return}
  lp.busy=true;lp.error=null;renderLastPurchase();
  // Whatever happens, only THIS purchase's state is touched when the answer comes back.

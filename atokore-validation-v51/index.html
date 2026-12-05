@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="data:,">
+<title>あとこれ 需要検証（14日間）</title>
+<link rel="stylesheet" href="validation-v51.css">
+</head>
+<body>
+<main>
+<p class="mock" role="note">需要検証のための画面です。入力した内容はこの端末の中だけに保存し、自動では送信しません。決済・通知・アカウント登録はありません。</p>
+<h1>あとこれ 需要検証（14日間）</h1>
+<p class="status" id="dayInfo" role="status" aria-live="polite"></p>
+
+<section aria-labelledby="sAbout">
+<h2 id="sAbout">お願いしたいこと</h2>
+<ol style="padding-left:1.2em;margin:4px 0">
+ <li>0日目：下の「はじめの質問」に答えて「検証を始める」を押してください。</li>
+ <li>1〜7日目：いつもどおりに準備して、1日の終わりに「今日の記録」を入れてください（1分ほど）。</li>
+ <li>8〜14日目：前の日の夜に「明日の保育園準備」を、思い出したときに「補充のお知らせ」を開いて試し、毎晩「今日の記録」を入れてください。</li>
+ <li>14日目：「最後の質問」に答え、「記録をコピー」した内容を、案内された方法で送ってください。送るかどうかは自由です。</li>
+</ol>
+<p class="note">記録に入るのは、画面を開いた回数・買い物候補に入れた件数・質問への回答だけです。自由記述の欄には、お子さんや園の名前を書かないでください。</p>
+<nav><p><a href="junbi/">明日の保育園準備（模擬）</a>　<a href="hoju/">補充のお知らせ（模擬）</a></p></nav>
+</section>
+
+<section aria-labelledby="sPre" id="preSection">
+<h2 id="sPre">はじめの質問（0日目）</h2>
+<fieldset><legend>今の保育園の準備のしかたは</legend><label><input type="radio" name="how" value="頭の中">頭の中で覚えている</label><label><input type="radio" name="how" value="紙">紙・メモに書いている</label><label><input type="radio" name="how" value="アプリ">アプリ・スマホのメモ</label><label><input type="radio" name="how" value="その他">その他</label></fieldset>
+<div class="row"><label for="preMinutes">ふだんの前日の準備にかかる時間（分・だいたいで）</label><input type="number" id="preMinutes" inputmode="numeric" min="0" max="180" step="1" style="width:6em"></div>
+<fieldset><legend>直近2週間の保育園の忘れ物は</legend><label><input type="radio" name="preForgot" value="0回">なかった</label><label><input type="radio" name="preForgot" value="1〜2回">1〜2回</label><label><input type="radio" name="preForgot" value="3回以上">3回以上</label><label><input type="radio" name="preForgot" value="分からない">分からない</label></fieldset>
+<fieldset><legend>直近2週間の育児用品の買い忘れ・切らしは</legend><label><input type="radio" name="preMissed" value="0回">なかった</label><label><input type="radio" name="preMissed" value="1〜2回">1〜2回</label><label><input type="radio" name="preMissed" value="3回以上">3回以上</label><label><input type="radio" name="preMissed" value="分からない">分からない</label></fieldset>
+<button type="button" id="begin">検証を始める（今日が0日目）</button>
+<p class="status" id="preMsg" role="status" aria-live="polite"></p>
+</section>
+
+<section aria-labelledby="sToday" id="todaySection">
+<h2 id="sToday">今日の記録</h2>
+<fieldset><legend>保育園の忘れ物は</legend><label><input type="radio" name="forgot" value="なし">なかった</label><label><input type="radio" name="forgot" value="あり">あった</label><label><input type="radio" name="forgot" value="分からない">分からない</label><label><input type="radio" name="forgot" value="登園なし">今日は登園なし</label></fieldset>
+<fieldset><legend>育児用品の買い忘れ・切らしは</legend><label><input type="radio" name="missed" value="なし">なかった</label><label><input type="radio" name="missed" value="あり">あった</label><label><input type="radio" name="missed" value="分からない">分からない</label></fieldset>
+<div class="row"><label for="minutes">準備にかかった時間（分・だいたいで。分からなければ空のまま）</label><input type="number" id="minutes" inputmode="numeric" min="0" max="180" step="1" style="width:6em"></div>
+<fieldset><legend>今日、模擬画面は役に立ちましたか</legend><label><input type="radio" name="useful" value="使わなかった">使わなかった</label><label><input type="radio" name="useful" value="役立たず">役に立たなかった</label><label><input type="radio" name="useful" value="少し">少し役に立った</label><label><input type="radio" name="useful" value="とても">とても役に立った</label></fieldset>
+<button type="button" id="saveDay">今日の記録を保存</button>
+<p class="status" id="dayMsg" role="status" aria-live="polite"></p>
+</section>
+
+<section aria-labelledby="sFinal" id="finalSection" hidden>
+<h2 id="sFinal">最後の質問（14日目）</h2>
+<fieldset><legend>これからも使いたいものは</legend><label><input type="radio" name="keep" value="準備">明日の保育園準備</label><label><input type="radio" name="keep" value="補充">補充のお知らせ</label><label><input type="radio" name="keep" value="両方">両方</label><label><input type="radio" name="keep" value="なし">どちらも要らない</label></fieldset>
+<p class="note" id="priceText">「明日の保育園準備」と「補充のお知らせ」を、家族で使える有料機能にする場合の考えを教えてください。在庫・買い物リスト・手入力からの補充の見積もり・基本の持ち物リスト・2人の家族共有は無料のままの予定です。金額はどれも税込の想定です。今は販売していません。お答えで購入が決まることはありません。</p>
+<fieldset><legend>月330円（1世帯）なら使いますか</legend><label><input type="radio" name="p330" value="使う">使う</label><label><input type="radio" name="p330" value="使わない">使わない</label><label><input type="radio" name="p330" value="分からない">分からない</label></fieldset><fieldset><legend>年3,300円（1世帯・月あたり275円）なら使いますか</legend><label><input type="radio" name="y3300" value="使う">使う</label><label><input type="radio" name="y3300" value="使わない">使わない</label><label><input type="radio" name="y3300" value="分からない">分からない</label></fieldset><fieldset><legend>月398円（1世帯）でも使いますか</legend><label><input type="radio" name="p398" value="使う">使う</label><label><input type="radio" name="p398" value="使わない">使わない</label><label><input type="radio" name="p398" value="分からない">分からない</label></fieldset><p class="note">3つは別々の質問です。それぞれ、いちばん近いものを選んでください。</p>
+<label for="why" class="note">その理由（任意・200字まで。お子さんや園の名前は書かないでください）</label>
+<textarea id="why" maxlength="200" rows="3" style="width:100%;font-size:16px;border:1px solid #D9C6BB;border-radius:10px;padding:8px"></textarea>
+<button type="button" id="saveFinal">最後の回答を保存</button>
+<p class="status" id="finalMsg" role="status" aria-live="polite"></p>
+</section>
+
+<section aria-labelledby="sOut">
+<h2 id="sOut">記録をコピー・やめる・消す</h2>
+<div class="row"><button type="button" id="copy">記録をコピー</button></div>
+<pre id="preview" style="white-space:pre-wrap;font-size:12px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px;max-height:260px;overflow:auto"></pre>
+<div class="row" id="stopRow"><select id="stopReason" aria-label="やめる理由（任意）"><option value="">やめる理由（任意）</option><option>忙しい</option><option>役に立たない</option><option>使い方が分からない</option><option>その他</option></select><button type="button" class="ghost" id="stop">途中でやめる</button></div>
+<div class="row" style="margin-top:8px"><button type="button" class="ghost" id="erase">この端末の記録をすべて消す</button></div>
+<p class="status" id="outMsg" role="status" aria-live="polite"></p>
+</section>
+</main>
+<script src="validation-core-v51.js"></script>
+<script src="validation-store-v51.js"></script>
+<script>
+(function(){
+'use strict';
+const S=window.AtokoreValidationStore,V=window.AtokoreValidation,$=id=>document.getElementById(id);
+const say=(id,t,err)=>{$(id).textContent=t;$(id).classList.toggle('error',!!err)};
+const pick=n=>document.querySelector('input[name="'+n+'"]:checked')?.value||null;
+// Clears every option first, so a new day (or a day with no answer) never shows yesterday's choice.
+const set=(n,v)=>document.querySelectorAll('input[name="'+n+'"]').forEach(e=>{e.checked=e.value===v});
+const minutesOf=id=>{const v=$(id).value;if(v==='')return {blank:true};const m=Number(v);return Number.isInteger(m)&&m>=0&&m<=180?{value:m}:{error:true}};
+// Two presses within 5 seconds (no native dialog, as in the app).
+function twoStep(btn,label,warn,msgId,act){let armed=0;btn.addEventListener('click',()=>{
+ if(Date.now()-armed>5000){armed=Date.now();btn.textContent='もう一度押すと'+label;say(msgId,warn,true);return}
+ armed=0;act();});}
+// 第35回: answers being typed are never wiped by a repaint (a date change, coming back to the page). dirty is set by any
+// input in the day or final form and cleared when that form is saved or repainted fresh.
+let dirty=false,shownDay=S.today(),dayTimer=null;
+function paint(keepInputs=false){
+ shownDay=S.today();
+ const rec=S.get(),s=V.summarize(rec,S.today());
+ $('preSection').hidden=s.started;
+ const canRecord=s.started&&s.phase==='trial'&&!s.stopped;
+ $('finalSection').hidden=!(s.started&&s.dayNumber>=14&&(!s.stopped||s.stopped.day>=14));
+ $('todaySection').hidden=!canRecord;$('stopRow').hidden=!s.started||!!s.stopped||s.phase==='over';
+ $('dayInfo').textContent=!s.started?'まだ始めていません。はじめの質問に答えて「検証を始める」を押してください。'
+  :s.stopped?s.stopped.day+'日目に途中でやめました。ご協力ありがとうございました。記録はコピーして送れます。'
+  :s.phase==='day0'?'今日が0日目（'+s.start+'）です。記録は明日（1日目）からです。'
+  :s.phase==='trial'?s.dayNumber+'日目／14日（'+(s.dayNumber<=7?'いつもどおりの週':'模擬画面を使う週')+'）'
+  :'14日間が終わりました。最後の質問に答えて、記録をコピーしてください。';
+ if(S.locked())$('dayInfo').textContent+='（保存された記録を読めないため、保存しません）';
+ if(!keepInputs){
+  const d=rec.days[S.today()]||{};set('forgot',d.forgot);set('missed',d.missed);set('useful',d.useful);$('minutes').value=Number.isFinite(d.minutes)?d.minutes:'';
+  const f=rec.final||{},pr=f.prices||{};set('keep',f.keep);set('p330',pr.m330);set('y3300',pr.y3300);set('p398',pr.m398);$('why').value=f.why||'';
+  dirty=false;
+ }
+ $('preview').textContent=V.recordText(rec,S.today());
+}
+$('begin').addEventListener('click',()=>{
+ const m=minutesOf('preMinutes');if(m.error)return say('preMsg','時間は0〜180の整数で入れてください。',true);
+ if(!pick('how')||!pick('preForgot')||!pick('preMissed'))return say('preMsg','準備のしかた・忘れ物・買い忘れの3つに答えてください（時間は空でもかまいません）。',true);
+ const rec=S.get();rec.start=S.today();rec.pre={how:pick('how'),forgot:pick('preForgot'),missed:pick('preMissed'),...(m.blank?{}:{minutes:m.value})};
+ const ok=S.save();say('preMsg',ok?'始めました。':'保存できませんでした。',!ok);paint();
+});
+$('saveDay').addEventListener('click',()=>{
+ const m=minutesOf('minutes');if(m.error)return say('dayMsg','時間は0〜180の整数で入れてください。',true);
+ const d=S.day();Object.assign(d,{forgot:pick('forgot'),missed:pick('missed'),useful:pick('useful')});
+ if(m.blank)delete d.minutes;else d.minutes=m.value;                  // a cleared time is "no answer", not the old value
+ const ok=S.save();say('dayMsg',ok?'保存しました。':'保存できませんでした。',!ok);paint();
+});
+$('saveFinal').addEventListener('click',()=>{
+ const status=V.summarize(S.get(),S.today());
+ if(!status.started||status.dayNumber<14||(status.stopped&&status.stopped.day<14))return say('finalMsg','最後の質問は14日目から回答できます。',true);
+ if(!pick('keep')||!pick('p330')||!pick('y3300')||!pick('p398'))return say('finalMsg','4つの質問すべてに答えてください（分からない、でもかまいません）。',true);
+ // 第30回: an answer saved with the earlier single price question is replaced by the three answers.
+ S.get().final={keep:pick('keep'),prices:{m330:pick('p330'),y3300:pick('y3300'),m398:pick('p398')},why:$('why').value.trim().slice(0,200),date:S.today()};
+ const ok=S.save();say('finalMsg',ok?'保存しました。下の「記録をコピー」から送れます。':'保存できませんでした。',!ok);paint();
+});
+$('copy').addEventListener('click',async()=>{
+ const text=V.recordText(S.get(),S.today());
+ try{await navigator.clipboard.writeText(text);say('outMsg','コピーしました。案内された方法で送ってください。')}
+ catch(_){say('outMsg','コピーできませんでした。上の記録を長押しして選んでください。',true)}
+});
+twoStep($('stop'),'やめます','途中でやめると、今日から記録を止めます。5秒以内にもう一度押してください。','outMsg',()=>{
+ S.get().stop={date:S.today(),reason:$('stopReason').value||null};S.save();$('stop').textContent='途中でやめる';say('outMsg','やめました。ここまでの記録はコピーして送れます。');paint()});
+twoStep($('erase'),'消えます','この端末の需要検証の記録をすべて消します。5秒以内にもう一度押してください。','outMsg',()=>{
+ S.erase();$('erase').textContent='この端末の記録をすべて消す';say('outMsg','消しました。');paint()});
+// Left open past midnight: the next look shows the new day, with nothing pre-selected.
+// 第35回: the JST date can change while the page is open (overnight, a phone clock change). One timer is armed for the
+// next JST midnight (at most an hour ahead, so a changed clock is noticed too); coming back to the page checks as well.
+// No network is used. Typed answers are kept and the person is told which day a save now goes to.
+for(const id of ['todaySection','finalSection'])$(id).addEventListener('input',()=>{dirty=true});
+function checkDay(){
+ const changed=S.today()!==shownDay;
+ if(!dirty){paint();return}
+ paint(true);
+ if(changed){const s=V.summarize(S.get(),S.today());say('dayMsg','日付が変わりました（今日は'+(s.dayNumber>14?'期間終了後':s.dayNumber+'日目')+'です）。入力中の内容はそのままです。保存すると今日の記録になります。',true)}
+}
+function armDay(){
+ clearTimeout(dayTimer);
+ const now=Date.now(),nextJstMidnight=Math.floor((now+9*3600000)/86400000+1)*86400000-9*3600000;
+ dayTimer=setTimeout(()=>{checkDay();armDay()},Math.min(nextJstMidnight-now+1000,3600000));
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){checkDay();armDay()}});
+window.addEventListener('pageshow',()=>{checkDay();armDay()});
+paint();armDay();
+})();
+</script>
+</body>
+</html>

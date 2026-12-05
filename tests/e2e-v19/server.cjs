@@ -28,13 +28,40 @@ if (process.env.E2E_BUNDLE) {
   fs.rmSync(preview, { recursive: true, force: true }); fs.renameSync(tmp, preview);
 }
 
+// v51 第14回: the isolated drafts (free tools, demand validation mocks) at /drafts/, laid out like the
+// repository so their relative links (e.g. the mock's ../../atokore-live-v125/family-prep-v51.js) work.
+const drafts = path.join(root, 'drafts');
+for (const dir of ['atokore-tools-v51', 'atokore-validation-v51']) fs.cpSync(path.join(repo, dir), path.join(drafts, dir), { recursive: true });
+fs.mkdirSync(path.join(drafts, 'atokore-live-v125'), { recursive: true });
+fs.copyFileSync(path.join(repo, 'atokore-live-v125/family-prep-v51.js'), path.join(drafts, 'atokore-live-v125/family-prep-v51.js'));
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+// 第59回: a test can hold one script at the server, so the browser meets a really slow network (no request
+// interception, which WebKit handled differently and left the load-delay tests unproven there).
+// /__e2e/hold?file=NAME arms a hold for the next request whose path ends in /NAME; /__e2e/held?file=NAME answers 1
+// once that request is waiting; /__e2e/release?file=NAME lets it (and the arming) go. Only this test server has it.
+const holds = new Map();
+function control(url, res) {
+  const name = url.searchParams.get('file') || '';
+  if (!/^[\w.-]+\.js$/.test(name)) { res.writeHead(400).end('bad file'); return; }
+  const hold = holds.get(name);
+  if (url.pathname === '/__e2e/hold') holds.set(name, { waiting: [] });
+  else if (url.pathname === '/__e2e/held') { res.writeHead(200, { 'Cache-Control': 'no-store' }).end(hold && hold.waiting.length ? '1' : '0'); return; }
+  else if (url.pathname === '/__e2e/release') { holds.delete(name); for (const go of hold ? hold.waiting : []) go(); }
+  else { res.writeHead(404).end('not found'); return; }
+  res.writeHead(200, { 'Cache-Control': 'no-store' }).end('ok');
+}
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
+  if (url.pathname.startsWith('/__e2e/')) { control(url, res); return; }
+  const hold = holds.get(url.pathname.split('/').pop());
+  if (hold) { hold.waiting.push(() => { if (!res.destroyed) serve(req, res, url); }); return; }
+  serve(req, res, url);
+}).listen(port, '127.0.0.1', () => console.log(`e2e site on http://127.0.0.1:${port}/ig-public-assets/`));
+function serve(req, res, url) {
   let file = path.normalize(path.join(root, decodeURIComponent(url.pathname)));
   if (!file.startsWith(root)) { res.writeHead(403).end(); return; }
   if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
   if (!fs.existsSync(file)) { res.writeHead(404).end('not found'); return; }
   res.writeHead(200, { 'Content-Type': path.extname(file) === '.webp' ? 'image/webp' : types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
   fs.createReadStream(file).pipe(res);
-}).listen(port, '127.0.0.1', () => console.log(`e2e site on http://127.0.0.1:${port}/ig-public-assets/`));
+}

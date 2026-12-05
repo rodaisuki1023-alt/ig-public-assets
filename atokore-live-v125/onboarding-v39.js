@@ -152,7 +152,10 @@ function onClick(event){
  if(t.hasAttribute('data-ob-go'))return go();
  if(t.hasAttribute('data-ob-later')){
   const s=readState(),now=new Date().toISOString();
-  writeState(s.lastSavedAt?{doneAt:now,tipSeenAt:now}:{dismissedAt:now});picked=[];mins={};paint();return;
+  writeState(s.lastSavedAt?{doneAt:now,tipSeenAt:now}:{dismissedAt:now});
+  picked=[];mins={};paint();
+  if(!s.lastSavedAt)root.atkOpenAdd?.('stock');
+  return;
  }
  if(t.hasAttribute('data-ob-tip-ok')){writeState({tipSeenAt:new Date().toISOString()});paint();return}
  if(t.hasAttribute('data-ob-share')){writeState({tipSeenAt:new Date().toISOString()});paint();root.AtokoreHousehold?.open?.();}

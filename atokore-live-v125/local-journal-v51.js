@@ -31,7 +31,7 @@
  */
 (function(root){
 'use strict';
-const KEY='atokoreTrialV4',DB=KEY+':journal-v51',WAL_PREFIX=KEY+':wal:',OLD_TAB=KEY+'OldTabWrite',SUM=KEY+':jsum',MARK='_jrev';
+const KEY='atokoreTrialV4',DB=KEY+':journal-v51',WAL_PREFIX=KEY+':wal:',OLD_TAB=KEY+'OldTabWrite',SUM=KEY+':jsum',SEED=KEY+':journal-seed-v51',MARK='_jrev';
 const COLS=['items','buys','routines'],COUNTERS=['qty','usage'],LOG_KEEP=500;
 const idb=(()=>{try{return root.indexedDB||null}catch(_){return null}})();
 const ls=()=>{try{return root.localStorage||null}catch(_){return null}};
@@ -79,8 +79,21 @@ function applyAll(data,ops){const s=clone(data);for(const o of ops)if(o.t!=='rep
 
 // ---- state of this tab -------------------------------------------------------------------------------
 let db=null,active=false,failed=false,committed=null,pending=[],base=null,flushing=null,timer=null,leader=null;
+let initialized=false,startupBase=null;
 const listeners=new Set();
 const channel=(()=>{try{return new root.BroadcastChannel('atokore-journal-v51')}catch(_){return null}})();
+// While the first database read is pending, pin the unedited base before exposing
+// a newer cache. The seed is needed only until IndexedDB holds a committed state.
+function pinStartupBase(){
+ if(initialized)return;
+ const store=ls(),existing=store.getItem(SEED);
+ if(existing!==null){if(!valid(JSON.parse(existing)))throw Error('invalid journal seed');return}
+ // Old WAL without a seed can already be included in the display cache. Never pin that cache.
+ if(walKeys().length)throw Error('unverified journal seed');
+ const raw=JSON.stringify(startupBase);
+ store.setItem(SEED,raw);
+ if(store.getItem(SEED)!==raw)throw Error('journal seed not saved');
+}
 function writeWal(){
  const store=ls();if(!store)throw Error('storage unavailable');
  const k=WAL_PREFIX+TAB;
@@ -172,9 +185,13 @@ function readCommitted(){
  });
 }
 function walKeys(){const store=ls();if(!store)return [];return Object.keys(store).filter(k=>k.startsWith(WAL_PREFIX))}
-function schedule(){clearTimeout(timer);timer=setTimeout(()=>{if(!flushing)void flushOnce();else void flush()},0)}
+function schedule(){
+ if(!initialized)return;   // init schedules any edits still pending after the saved state is imported
+ clearTimeout(timer);timer=setTimeout(()=>{if(!flushing)void flushOnce();else void flush()},0);
+}
 // Resolves when everything this tab recorded so far is committed (or the commit failed).
 async function flush(){
+ if(active&&!initialized)await ready;
  for(;;){
   if(!active||!db)return committed;
   if(flushing){await flushing;if(!pending.length||failed)return committed;continue}
@@ -222,17 +239,17 @@ async function refreshFromOther(){
 
 // ---- public: used by data-safety save() and the family sync ------------------------------------------
 /** A save of this tab: record the change as operations (durable now), commit soon. false = not saved. */
-function capture(current,{cached=false}={}){
+function capture(current){
  if(!active)return null;                         // inactive: the caller saves as before
  if(failed&&!db)return false;                     // the store cannot be opened: refuse, never pretend
  const ops=diffOps(base,current);
- if(!ops.length){if(!cached){try{writeCache(current,{strict:true})}catch(e){return false}}return true}
+ if(!ops.length){try{writeCache(current,{strict:true});return true}catch(e){return false}}
  const before=pending.slice();
  pending=pending.concat(ops);
- try{writeWal()}catch(e){pending=before;return false}
+ try{pinStartupBase();writeWal()}catch(e){pending=before;return false}
  // The cache other code reads at once must hold the change too; if this device cannot write it, the save is
  // refused and the operations are taken back out of the log (nothing half-saved).
- try{if(!cached)writeCache(current,{strict:true});else ls().setItem(SUM,digest(JSON.stringify(strip(current))))}
+ try{writeCache(current,{strict:true})}
  catch(e){pending=before;try{writeWal()}catch(_){}return false}
  base=clone(current);
  schedule();
@@ -250,7 +267,7 @@ function replace(data,ifRev,has){
  const op={id:uid(),t:'replace',data:strip(clone(data)),ifRev:Number.isSafeInteger(ifRev)?ifRev:(committed?committed.rev:null),has:Array.isArray(has)?has.slice(0,5000):pending.filter(o=>o.t!=='replace').map(o=>o.id)};
  const before=pending.slice();
  pending=pending.concat([op]);
- try{writeWal()}catch(e){pending=before;return false}
+ try{pinStartupBase();writeWal()}catch(e){pending=before;return false}
  const s=replayView();base=clone(s);assignMemory(s);writeCache(s);
  schedule();
  return true;
@@ -260,19 +277,33 @@ async function init(){
  // The saved data could not be read nor set aside (storage-bootstrap): every save stays refused and nothing
  // here writes anything (data-safety keeps the lock).
  if(root.__atokoreStorageLock){active=false;return false}
- const store=ls();
- const rawKey=store?.getItem(KEY)??null;
- let legacy=null;try{legacy=JSON.parse(rawKey||'null')}catch(_){legacy=undefined}
- if(rawKey!==null&&!valid(legacy)){active=false;return false}         // unreadable: never overwritten
  try{
+  const store=ls();
+  const rawKey=store?.getItem(KEY)??null;
+  let legacy=null;try{legacy=JSON.parse(rawKey||'null')}catch(_){legacy=undefined}
+  if(rawKey!==null&&!valid(legacy)){active=false;return false}         // unreadable: never overwritten
   db=await open();
   // First start with the journal: the existing data becomes revision 1 (idempotent: only when none exists).
   const cur=await readCommitted();
-  if(!cur)committed=await commit([],{init:valid(legacy)?legacy:{items:root.items||[],buys:root.buys||[],routines:root.routines||[]}});
-  else committed=cur;
+  if(!cur){
+   const rawSeed=store.getItem(SEED);
+   const seed=rawSeed===null?null:JSON.parse(rawSeed);
+   // A pre-fix interrupted first migration has no trustworthy separation between
+   // the cache and the pending edits. Leave both available for recovery.
+   if(rawSeed!==null&&!valid(seed)||rawSeed===null&&walKeys().length){
+    // Another tab may have committed the original seed between our read and this lookup.
+    committed=await readCommitted();
+    if(!committed)throw Error('unverified journal seed');
+   }else committed=await commit([],{init:seed||(valid(legacy)?legacy:startupBase)});
+  }else committed=cur;
+  // Once revision one is durable this key cannot participate in recovery.
+  try{store.removeItem(SEED)}catch(_){}
   // Operations of tabs that closed or crashed before committing (and this tab's from a previous load).
   const logs=[];
-  for(const k of walKeys()){try{const raw=store.getItem(k),w=JSON.parse(raw||'null');if(Array.isArray(w?.ops))logs.push({k,raw,ops:w.ops})}catch(_){}}
+  for(const k of walKeys()){
+   if(k===WAL_PREFIX+TAB)continue;   // this tab's early edits are already in pending
+   try{const raw=store.getItem(k),w=JSON.parse(raw||'null');if(Array.isArray(w?.ops))logs.push({k,raw,ops:w.ops})}catch(_){}
+  }
   if(logs.length){
    committed=await commit(logs.flatMap(l=>l.ops));
    // Only a log that did not change since it was read is removed: a tab still open may have added an
@@ -285,7 +316,7 @@ async function init(){
   // is kept aside, never adopted silently.
   // The data key was removed (reset, cleared site data) while the journal still has a state: start from what
   // the page has (a removal is the person's or the app's own decision; nothing else removes the key).
-  if(cur&&legacy===null&&!logs.length&&!same(committed.data,memory()||{items:[],buys:[],routines:[]}))committed=await commit([{id:uid(),t:'replace',data:memory()||{items:[],buys:[],routines:[]},ifRev:committed.rev}]);
+  if(cur&&legacy===null&&!logs.length&&!same(committed.data,startupBase))committed=await commit([{id:uid(),t:'replace',data:startupBase,ifRev:committed.rev}]);
   // A cache written by an older version of the app (its digest does not match) that differs from the committed
   // data is kept aside, never adopted silently.
   // A cache of THIS version that differs is never adopted either: every change it holds was written to a
@@ -297,9 +328,12 @@ async function init(){
    const raw=store.getItem(KEY);
    if(store.getItem(SUM)!==digest(raw||''))try{store.setItem(OLD_TAB,raw)}catch(_){}
   }
-  const s=replayView();base=clone(s);assignMemory(s);
+  const s=replayView(),needsRedraw=!same(memory(),s);
+  base=clone(s);assignMemory(s);
+  initialized=true;
   if(pending.length)schedule();else writeCache(s,{onlyIfPresent:true});
-  setTimeout(()=>{try{root.render?.()}catch(_){}} ,0);
+  // Keep the rendered controls mounted when the journal confirms the state already on screen.
+  if(needsRedraw)setTimeout(()=>{try{root.render?.()}catch(_){}} ,0);
   channel&&(channel.onmessage=e=>{if(e.data?.tab!==TAB)void refreshFromOther()});
   // A write of the data key by another tab: if it carries no revision mark it is an older version's write.
   root.addEventListener?.('storage',e=>{
@@ -340,20 +374,23 @@ try{
  const proto=root.Storage?.prototype,orig=proto?.setItem;
  if(idb&&orig&&!orig.__atokoreJournal){
   const observed=function(k,v){
-   const r=orig.apply(this,arguments);
-   if(k===KEY&&!writingCache&&active&&this===ls()){let d=null;try{d=JSON.parse(String(v))}catch(_){}if(valid(d))capture(d,{cached:true})}
-   return r;
+   let data=null;
+   if(k===KEY&&!writingCache&&active&&this===ls())try{data=JSON.parse(String(v))}catch(_){}
+   if(!valid(data))return orig.apply(this,arguments);
+   if(!capture(data))throw Error('journal refused');
+   // capture publishes the cache only after the write-ahead log is durable.
   };
   observed.__atokoreJournal=true;proto.setItem=observed;
  }
 }catch(_){}
 // Active from the first moment (before IndexedDB has opened): saves are recorded against the data the page
 // loaded with and committed once the store is open.
-if(idb&&!root.__atokoreStorageLock){active=true;base=clone(memory()||{items:[],buys:[],routines:[]})}
+if(idb&&!root.__atokoreStorageLock){active=true;startupBase=clone(memory()||{items:[],buys:[],routines:[]});base=clone(startupBase)}
 const ready=init();
 root.AtokoreJournal=Object.freeze({
  ready,capture,replace,flush,view,
  active:()=>active,failed:()=>failed,
+ initializing:()=>active&&!initialized&&!failed,
  committedRev:()=>committed?committed.rev:null,
  committedData:()=>committed?clone(committed.data):null,
  readStored:async()=>{if(!db)return null;const c=await readCommitted();return c?clone(c.data):null},

@@ -183,3 +183,36 @@ for (const width of [320, 430]) {
     expect(page.__errors).toEqual([]);
   });
 }
+
+test('journal startup keeps the visible stock row when the saved state is unchanged', async ({ page }) => {
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function(name, ...args) {
+      const request = open.call(this, name, ...args);
+      if (name.endsWith(':journal-v51')) {
+        Object.defineProperty(request, 'onsuccess', {
+          set(listener) {
+            request.addEventListener('success', event => {
+              window.releaseStockJournal = () => listener.call(request, event);
+            }, { once: true });
+          },
+        });
+      }
+      return request;
+    };
+  });
+  await open(page, { [KEY]: baseState() });
+  await go(page, 'stock');
+  const row = page.locator('#stockList > [data-stock-id="2"]');
+  await row.evaluate(node => { window.stockBeforeJournal = node; });
+  await page.waitForFunction(() => typeof window.releaseStockJournal === 'function');
+  await page.evaluate(async () => {
+    window.releaseStockJournal();
+    await AtokoreJournal.ready;
+    // Let the initialization render scheduled in the next task run.
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(await row.evaluate(node => node === window.stockBeforeJournal)).toBe(true);
+  expect(await row.locator('.qty b').innerText()).toContain('2');
+  expect(page.__errors).toEqual([]);
+});
