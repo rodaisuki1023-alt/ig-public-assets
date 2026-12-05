@@ -176,6 +176,7 @@ function refusalMessage(e,what){
  if(code==='conflict')return '確認している間に、ほかの画面などで内容が保存されたため、'+what+'を中止しました'+NOT_CHANGED+'。もう一度お試しください。';
  if(code==='post-pending')return '前回の復元の仕上げ（写真・変更履歴の反映）が終わっていないため、'+what+'を中止しました'+NOT_CHANGED+'。再読み込みしてからお試しください。';
  if(code==='pending'||code==='failed')return '保存待ちの変更を確定できないため、'+what+'を中止しました'+NOT_CHANGED+'。空き容量を確認してから再読み込みしてください。';
+ if(code==='revoked')return '写真の準備データが整理されたため、'+what+'を中止しました'+NOT_CHANGED+'。もう一度お試しください。';
  if(code==='inactive')return 'この端末では保存領域（IndexedDB）を使えないため、'+what+'できません'+NOT_CHANGED+'。';
  if(code==='no-undo')return '戻せる控えがありません'+NOT_CHANGED+'。';
  return what+'を保存できませんでした'+NOT_CHANGED+'。端末の空き容量を確認してください。';
@@ -189,7 +190,7 @@ function saveState(){
  if(wholeBusy)return 'restore-pending';
  const j=J();
  if(j?.failed?.())return 'failed';
- if(finishing==='failed')return 'recovery';
+ if(finishing==='failed'||finishing==='photo-missing')return 'recovery';
  if(j?.initializing?.()||(j?.pendingCount?.()||0)>0)return 'saving';
  if(root.__atokoreSaveFailures&&!j?.active?.())return 'failed';
  return 'saved';
@@ -209,10 +210,14 @@ function showState(){
 const STOPPED_TEXT={
  failed:'保存を確定できていません。変更はこの端末に残っています。空き容量を確認してから再読み込みしてください。',
  recovery:'保存の確認が必要です。サイトデータを消したり、古いバックアップを復元したりせず、復旧の手順をご確認ください。'};
+// 第63回 (H62-1): a restore whose staged photos are gone is not finished silently; it is shown here until the person
+// finishes it without the photos (the data and history of the restore are already committed).
+const PHOTO_MISSING_TEXT='復元は確定しましたが、復元する写真のデータが見つからないため、写真の反映を止めています。今の写真はそのままです。「写真を除いて仕上げる」で仕上げると、次の復元ができるようになります。';
 function persistentWarning(st){
  if(!doc?.body)return;
  let node=doc.getElementById('atkSaveStopped');
- const text=locked()?LOCK_MESSAGE:STOPPED_TEXT[st];
+ const missing=!locked()&&finishing==='photo-missing';
+ const text=locked()?LOCK_MESSAGE:missing?PHOTO_MISSING_TEXT:STOPPED_TEXT[st];
  if(!text){if(node)node.hidden=true;return}
  if(!node){
   node=el('div',{id:'atkSaveStopped',class:'atk-save-stopped',role:'alert'},[el('p',{class:'atk-save-stopped-text'})]);
@@ -223,22 +228,83 @@ function persistentWarning(st){
   if(main)main.prepend(node);else doc.body.prepend(node);
  }
  const p=node.querySelector('.atk-save-stopped-text');if(p.textContent!==text)p.textContent=text;
+ let finish=node.querySelector('.atk-save-stopped-finish');
+ if(missing&&!finish){
+  finish=el('button',{type:'button',class:'atk-save-stopped-action atk-save-stopped-finish',text:'写真を除いて仕上げる'});
+  finish.addEventListener('click',()=>{void finishWithoutPhotos()});
+  node.append(finish);
+ }
+ if(finish)finish.hidden=!missing;
  if(node.hidden)node.hidden=false;
 }
-async function rollForward(){
+// ---- 第63回 (統括 H62-1 / H62-2): one finisher at a time, fenced by generation -------------------------------
+// H62-2: several tabs could read the same post record; a delayed one then wrote an older restore's history over a
+// newer restore (and its photo step removed newer photos). Now:
+//  - the post-commit work runs under ONE exclusive Web Lock for the whole origin (all tabs), and inside it the post
+//    record is read again. While a post record exists no restore or undo can commit (wholeTx: post-pending), so the
+//    record read under the lock stays the current one until this worker finishes it: a worker can only ever finish
+//    the newest operation;
+//  - every photo step carries the journal revision of its post record and is fenced by it in the photo store
+//    (product-photos-v30.js GEN), and the history carries its revision in HISTORY_GEN: a delayed older step changes
+//    nothing even where the lock is not available;
+//  - finishPost answers false when the record is no longer this operation's: that is never reported as done.
+// H62-1: staged photos are removed only per operation, and only after the journal said that operation is finished or
+// revoked (AtokoreJournal.settleStage). The restoring tab holds its own per-operation lock from before staging until
+// the commit has been decided, so another tab never revokes a restore that is still being prepared or committed;
+// a set staged by this version whose operation lock is free is settled at once. Only without Web Locks, or for a set
+// staged by an older version, is a staged set left alone while it is younger than STAGE_LEASE_MS. The clock is only a
+// liveness hint there: the decision itself is always the journal's (revoked = can never commit).
+const POST_LOCK='atokore-v63-post',OP_LOCK='atokore-v63-op:',HISTORY_GEN=HISTORY+':gen';
+const STAGE_LEASE_MS=10*60*1000;   // an older-version tab (no lock) finishes a restore within seconds; 10 min is ample
+let localChain=Promise.resolve();
+function withLock(name,fn){
+ const locks=root.navigator?.locks;
+ if(locks?.request)return locks.request(name,{mode:'exclusive'},()=>fn());
+ // No Web Locks (very old browsers): one at a time within this tab; across tabs the generation fences still apply.
+ const run=localChain.then(()=>fn());localChain=run.catch(()=>{});return run;
+}
+let acceptMissingFor=null;
+async function rollForward(){return withLock(POST_LOCK,rollForwardLocked)}
+async function rollForwardLocked(){
  const j=J();if(!j?.readWholeMeta)return 'none';
  let meta;try{meta=await j.readWholeMeta()}catch(e){root.console?.error?.('あとこれ: 復元の仕上げ記録を読めません',e);finishing='failed';showState();return 'failed'}
  const post=meta&&meta.post;if(!post){if(finishing!=='failed')finishing=null;return 'none'}
- const photos=photosApi();let photoProblem=false,historyProblem=false,photoMissing=false;
+ const photos=photosApi();let photoProblem=false,historyProblem=false,outcome=null;
  try{
-  if(post.photos==='activate'&&photos?.activateRestore)photoMissing=(await photos.activateRestore(post.opId))==='missing';
-  else if(post.photos==='undo'&&photos?.undoRestorePhotos)await photos.undoRestorePhotos(post.undoOf);
+  if(post.photos==='activate'&&photos?.activateRestore){
+   outcome=await photos.activateRestore(post.opId,post.rev);
+   if(outcome==='missing'&&acceptMissingFor===post.opId&&photos.acceptMissingPhotos){
+    outcome=await photos.acceptMissingPhotos(post.opId,post.rev);
+    if(outcome==='present')outcome=await photos.activateRestore(post.opId,post.rev);
+   }
+  }
+  else if(post.photos==='undo'&&photos?.undoRestorePhotos)outcome=await photos.undoRestorePhotos(post.undoOf,post.rev);
  }catch(e){photoProblem=true;root.console?.error?.('あとこれ: 復元した写真の反映',e)}
+ if(outcome==='missing'){
+  // The staged photos of this restore are gone. The post-commit work is NOT marked done: the record stays, the earlier
+  // photos stay as they are, and the person decides (finishWithoutPhotos) — never silently.
+  finishing='photo-missing';showState();
+  banner('在庫・買い物リスト・いつものリストは保存を確定しました。復元する写真のデータが見つからないため、写真の反映を止めています。今の写真はそのままです。','error');
+  return 'photo-missing';
+ }
+ if(outcome==='stale'){
+  // A newer photo step is already recorded than this post record. Nothing is changed. When the record is no longer
+  // this operation's, a newer one already finished it (a delayed worker without Web Locks): not an error, not done.
+  let now=null;try{now=(await j.readWholeMeta())?.post||null}catch(e){}
+  if(!now||now.opId!==post.opId){if(finishing!=='failed')finishing=null;showState();return 'superseded'}
+  // The same record is pending yet a newer photo step is recorded: the stores disagree. Shown, never hidden.
+  root.console?.error?.('あとこれ: 復元の仕上げの順序が一致しません',post.opId,post.rev);
+  finishing='failed';showState();return 'stale';
+ }
  if(Object.prototype.hasOwnProperty.call(post,'history')){
   const store=storage();
   try{
-   if(post.history===null)store.removeItem(HISTORY);
-   else{store.setItem(HISTORY,post.history);if(store.getItem(HISTORY)!==post.history)throw Error('verify')}
+   const gen=Number(store.getItem(HISTORY_GEN))||0;
+   if(!(Number.isSafeInteger(post.rev)&&gen>post.rev)){
+    if(post.history===null)store.removeItem(HISTORY);
+    else{store.setItem(HISTORY,post.history);if(store.getItem(HISTORY)!==post.history)throw Error('verify')}
+    if(Number.isSafeInteger(post.rev))store.setItem(HISTORY_GEN,String(post.rev));
+   }
   }catch(e){historyProblem=true;root.console?.error?.('あとこれ: 復元した変更履歴の保存',e)}
  }
  if(photoProblem||historyProblem){
@@ -246,10 +312,58 @@ async function rollForward(){
   banner('在庫・買い物リスト・いつものリストは保存を確定しました。'+(photoProblem?'写真':'')+(photoProblem&&historyProblem?'と':'')+(historyProblem?'変更履歴':'')+'の反映が終わっていません。空き容量を確認して再読み込みすると、続きから反映します。','error');
   return 'partial';
  }
- try{await j.finishPost(post.opId)}catch(e){finishing='failed';showState();return 'partial'}
+ let finished=false;
+ try{finished=await j.finishPost(post.opId)}catch(e){finishing='failed';showState();return 'partial'}
+ if(!finished){
+  // The record is no longer this operation's: someone else finished it. Not reported as done by this worker.
+  root.console?.error?.('あとこれ: 復元の仕上げ記録が別の処理で更新されていました',post.opId);
+  if(finishing!=='failed')finishing=null;showState();return 'superseded';
+ }
+ if(acceptMissingFor===post.opId)acceptMissingFor=null;
  finishing=null;showState();
  try{root.render?.()}catch(e){}
- return photoMissing?'photo-missing':'done';
+ return outcome==='accepted'?'photo-missing-accepted':'done';
+}
+// The person's confirmed way out of a restore whose staged photos are gone: finish it, keeping the current photos.
+async function finishWithoutPhotos(){
+ const j=J();let meta=null;try{meta=await j?.readWholeMeta?.()}catch(e){}
+ const post=meta&&meta.post;if(!post){finishing=null;showState();return 'none'}
+ const ok=await root.AtokoreConfirm?.ask?.('写真を除いて仕上げますか？','復元した在庫・買い物リスト・いつものリストと変更履歴はそのまま確定します。写真は今のまま（復元前の写真）になります。あとで写真を設定し直せます。','写真を除いて仕上げる');
+ if(!ok)return 'cancelled';
+ acceptMissingFor=post.opId;
+ const r=await rollForward();
+ if(r==='done'||r==='photo-missing-accepted'||r==='none')banner('復元の仕上げを終えました（写真は今のままです）。','info');
+ return r;
+}
+// Removes the staged photos of an operation the journal says are no longer needed. `own`: this tab's own restore,
+// whose fate is decided now (it holds its operation lock, so it is not alive anywhere else).
+async function releaseStage(op,own){
+ const j=J(),photos=photosApi();if(!j?.settleStage||!photos?.discardStage)return false;
+ const decide=async()=>{
+  const fate=await j.settleStage(op,{revoke:true});
+  if(fate==='finished'||fate==='revoked'){await photos.discardStage(op);return true}
+  return false;
+ };
+ if(own)return decide();
+ const locks=root.navigator?.locks;
+ if(!locks?.request)return decide();
+ // Another tab's restore: only when its operation lock is free (that tab finished or is gone), and decided while
+ // holding that lock, so the operation cannot be in the middle of its commit.
+ return locks.request(OP_LOCK+op,{mode:'exclusive',ifAvailable:true},lock=>lock?decide():false);
+}
+// Start-up clean-up of staged photos that are no longer needed (refused or abandoned restores).
+async function cleanStages(){
+ const photos=photosApi();if(!photos?.listStages)return 0;
+ let n=0;
+ const locks=!!root.navigator?.locks?.request;
+ for(const s of await photos.listStages()){
+  // A set staged by this version is guarded by its operation lock: whether it is in use is answered by the lock, not by
+  // its age (a free lock = its tab finished or is gone). Only a set from an older version (no lock) or a browser without
+  // Web Locks falls back to the age, and even then the journal's revocation decides.
+  if(!(locks&&s.v>=63)&&Date.now()-s.at<STAGE_LEASE_MS)continue;
+  try{if(await releaseStage(s.op,false))n++}catch(e){root.console?.error?.('あとこれ: 写真の準備データの整理',e)}
+ }
+ return n;
 }
 async function applyRestore(parsed,ifRev){
  const store=storage();
@@ -259,32 +373,38 @@ async function applyRestore(parsed,ifRev){
  if(!Number.isSafeInteger(ifRev)){banner(refusalMessage({code:'pending'},'復元'),'error');return false}
  if(!store){banner('この端末では保存領域を使えないため復元できません。','error');return false}
  const op=uid();
- wholeBusy=op;showState();
- try{
-  let historyBefore=null;try{historyBefore=store.getItem(HISTORY)}catch(e){}
-  const photos=photosApi()?.parsePhotos?.(parsed.photos,parsed.state.items)||[];
-  // 1) Photos first: a restore whose photos cannot be staged is refused before anything is changed.
-  try{await photosApi()?.stageRestore?.(op,photos)}
-  catch(e){banner('写真を準備できなかったため、復元を中止しました'+NOT_CHANGED+'。端末の空き容量を確認してください。','error');return false}
-  // Sharing may have started while the photos were staged.
-  if(!restoreAllowed()){void photosApi()?.discardStages?.(null);return false}
-  // 2) The one commit: data + undo copy + post-commit work, or nothing.
+ // The operation lock is held from before the photos are staged until the commit is decided (H62-1).
+ const committed=await withLock(OP_LOCK+op,async()=>{
+  wholeBusy=op;showState();
   try{
-   await j.restoreWhole({opId:op,data:parsed.state,ifRev,
-    undo:{at:Date.now(),historyCaptured:true,history:historyBefore,photos:photosApi()?.stageRestore?'set-aside':'none'},
-    post:{photos:photosApi()?.activateRestore?'activate':'none',...(parsed.history?{history:JSON.stringify(parsed.history)}:{})}});
-  }catch(e){
-   root.console?.error?.('あとこれ: 復元の確定',e);
-   void Promise.resolve(photosApi()?.discardStages?.(null)).catch(()=>{});
-   banner(refusalMessage(e,'復元'),'error');return false;
-  }
- }finally{wholeBusy=null;showState()}
+   let historyBefore=null;try{historyBefore=store.getItem(HISTORY)}catch(e){}
+   const photos=photosApi()?.parsePhotos?.(parsed.photos,parsed.state.items)||[];
+   // 1) Photos first: a restore whose photos cannot be staged is refused before anything is changed.
+   try{await photosApi()?.stageRestore?.(op,photos)}
+   catch(e){banner('写真を準備できなかったため、復元を中止しました'+NOT_CHANGED+'。端末の空き容量を確認してください。','error');await releaseStage(op,true).catch(()=>{});return false}
+   // Sharing may have started while the photos were staged.
+   if(!restoreAllowed()){await releaseStage(op,true).catch(()=>{});return false}
+   // 2) The one commit: data + undo copy + post-commit work, or nothing.
+   try{
+    await J().restoreWhole({opId:op,data:parsed.state,ifRev,
+     undo:{at:Date.now(),historyCaptured:true,history:historyBefore,photos:photosApi()?.stageRestore?'set-aside':'none'},
+     post:{photos:photosApi()?.activateRestore?'activate':'none',...(parsed.history?{history:JSON.stringify(parsed.history)}:{})}});
+   }catch(e){
+    root.console?.error?.('あとこれ: 復元の確定',e);
+    // Only THIS restore's staged photos, and only once the journal says it can never commit (H62-1).
+    await releaseStage(op,true).catch(err=>root.console?.error?.('あとこれ: 写真の準備データの整理',err));
+    banner(refusalMessage(e,'復元'),'error');return false;
+   }
+   return true;
+  }finally{wholeBusy=null;showState()}
+ });
+ if(!committed)return false;
  // 3) Committed. From here the restore is real; photos and history are finished (again at the next start if cut).
  try{root.render?.()}catch(e){}
  const finished=await rollForward();
  const done='復元しました（保存を確定しました。ストック'+parsed.state.items.length+'件・買い物'+parsed.state.buys.length+'件・いつものリスト'+parsed.state.routines.length+'件）。'+(parsed.dropped?'形式が正しくない'+parsed.dropped+'件は読み込みませんでした。':'');
- if(finished==='done'||finished==='none')banner(done,'info');
- else if(finished==='photo-missing')banner(done+'写真だけ反映できませんでした。','error');
+ if(finished==='done'||finished==='none'||finished==='superseded')banner(done,'info');
+ else if(finished==='photo-missing')banner(done+'ただし、写真のデータが見つからないため写真の反映を止めています。画面上部の案内から仕上げてください。','error');
  return true;
 }
 
@@ -333,8 +453,8 @@ async function startCheck(){
  try{await j.ready}catch(e){}
  if(!j.active?.()||j.failed?.()){showState();return}
  await rollForward();
- let meta=null;try{meta=await j.readWholeMeta()}catch(e){}
- try{await photosApi()?.discardStages?.(meta&&meta.post?meta.post.opId:null)}catch(e){}
+ // 第63回 (H62-1): never "every staged set but the post's": only sets the journal says are finished or revoked.
+ try{await cleanStages()}catch(e){root.console?.error?.('あとこれ: 写真の準備データの整理',e)}
  await migrateLegacyUndo();
  showState();
 }
@@ -540,7 +660,7 @@ function bootNotices(){
  }
 }
 
-const api=Object.freeze({parseBackup,recoverySnapshot,valid,save,assertWritable,notify:(m,k)=>banner(m,k),saveState,rollForward,applyRestore,startChecked:()=>checked||Promise.resolve()});
+const api=Object.freeze({parseBackup,recoverySnapshot,valid,save,assertWritable,notify:(m,k)=>banner(m,k),saveState,rollForward,applyRestore,finishWithoutPhotos,startChecked:()=>checked||Promise.resolve()});
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 root.AtokoreDataSafety=api;
 root.atkOpenBackup=openBackup;

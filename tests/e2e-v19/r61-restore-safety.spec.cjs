@@ -319,7 +319,8 @@ test('undo of an older version\'s copy brings back that version\'s set-aside pho
   await expect(page.locator('#atkSafetyBanner')).toContainText('復元前の状態に戻しました');
   const s = await snap(page);
   expect(s.committed).toEqual(previousUndo.data);
-  expect(s.photos).toEqual([[JSON.stringify(['7', 'テスト以前の控え', '個']), [1, 2, 3]], ['r61:undone:legacy', 'undone']]);
+  // 第63回: the photo step also records its journal revision (the H62-2 generation fence, 'r63:gen'); the undo is rev 2.
+  expect(s.photos).toEqual([[JSON.stringify(['7', 'テスト以前の控え', '個']), [1, 2, 3]], ['r61:undone:legacy', 'undone'], ['r63:gen', 2]]);
 });
 
 test('save states: 保存処理中 → 保存確定 for an edit; 確定待ち is shown before the restore commit and never 復元しました', async ({ page }) => {

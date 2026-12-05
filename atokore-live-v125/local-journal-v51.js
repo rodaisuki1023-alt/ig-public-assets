@@ -259,11 +259,13 @@ function wholeTx(kind,{opId,data,ifRev,undoId,undo,post}){
   const st=tx.objectStore('state'),ap=tx.objectStore('applied'),lg=tx.objectStore('log');
   let result=null,refusal=null;
   const refuse=code=>{refusal=code;try{tx.abort()}catch(_){}};
-  const gm=st.get('main'),gu=st.get('undo'),gp=st.get('post'),ga=ap.get(opId);
-  // Requests of one transaction complete in the order they were made: all four are known here.
+  const gm=st.get('main'),gu=st.get('undo'),gp=st.get('post'),gr=st.get(REVOKED+opId),ga=ap.get(opId);
+  // Requests of one transaction complete in the order they were made: all five are known here.
   ga.onsuccess=()=>{
    const cur=gm.result,prior=gu.result,unfinished=gp.result;
    if(ga.result!==undefined){result={already:true,rev:cur?cur.rev:null,data:cur?cur.data:null};return}
+   // 第63回 (H62-1): an operation whose staged photos were released by a clean-up can never commit afterwards.
+   if(gr.result!==undefined)return refuse('revoked');
    if(!cur||!valid(cur.data))return refuse('no-state');
    if(unfinished)return refuse('post-pending');
    if(cur.rev!==ifRev)return refuse('conflict');
@@ -320,6 +322,33 @@ async function readWholeMeta(){
 }
 /** The post-commit work of `opId` is done: removed only while it is still that record. */
 function finishPost(opId){return metaTx('readwrite',(st,done)=>{const g=st.get('post');g.onsuccess=()=>{if(g.result&&g.result.opId===opId){st.delete('post');done(true)}else done(false)}})}
+// ---- 第63回 (H62-1): who may remove a restore's staged photos -------------------------------------------------
+// Staged photos belong to one restore operation. The journal is the authority on that operation's fate, decided in
+// ONE readwrite transaction over state/applied (the same stores the commit uses, so it is ordered with any commit):
+//  'keep'      committed and its post-commit work (which moves the staged photos in) is still pending;
+//  'finished'  committed and its post-commit work is done (nothing staged is needed any more);
+//  'revoked'   never committed, and now never can: with revoke, a REVOKED marker is written so a commit of this
+//              operation that arrives later (a slow or resumed tab) is refused by wholeTx with nothing changed;
+//  'uncommitted' never committed and not revoked (asked without revoke).
+// Only 'finished' and 'revoked' allow the staged photos to be removed. No clock is involved in this decision.
+const REVOKED='revoked:';
+function settleStage(opId,{revoke=false}={}){
+ return new Promise((resolve,reject)=>{
+  if(!db){reject(Object.assign(Error('journal not open'),{code:'inactive'}));return}
+  if(typeof opId!=='string'||!opId){reject(Object.assign(Error('no operation'),{code:'invalid'}));return}
+  let tx;try{tx=db.transaction(['state','applied'],revoke?'readwrite':'readonly')}catch(e){reject(e);return}
+  const st=tx.objectStore('state'),ap=tx.objectStore('applied');
+  let out=null;
+  const gp=st.get('post'),gr=st.get(REVOKED+opId),ga=ap.get(opId);
+  ga.onsuccess=()=>{
+   if(ga.result!==undefined){out=gp.result&&gp.result.opId===opId?'keep':'finished';return}
+   if(gr.result!==undefined){out='revoked';return}
+   if(!revoke){out='uncommitted';return}
+   st.put({at:Date.now()},REVOKED+opId);out='revoked';
+  };
+  tx.oncomplete=()=>resolve(out);tx.onabort=tx.onerror=()=>reject(tx.error||Error('idb settle'));
+ });
+}
 /** One-time import of an older version's undo copy (localStorage) when no undo copy is committed yet. */
 function importUndo(record){return metaTx('readwrite',(st,done)=>{const g=st.get('undo'),p=st.get('post');p.onsuccess=()=>{if(g.result||p.result||!valid(record?.data)){done(false);return}st.put(clone(record),'undo');done(true)}})}
 
@@ -481,7 +510,7 @@ root.AtokoreJournal=Object.freeze({
  committedData:()=>committed?clone(committed.data):null,
  readStored:async()=>{if(!db)return null;const c=await readCommitted();return c?clone(c.data):null},
  pendingCount:()=>pending.length,
- restoreWhole,undoWhole,wholeRev,readWholeMeta,finishPost,importUndo,
+ restoreWhole,undoWhole,wholeRev,readWholeMeta,finishPost,importUndo,settleStage,
  isLeader:()=>leader,leaderReady:()=>leaderReady,
  onChange:f=>{listeners.add(f);return()=>listeners.delete(f)},
  _diffOps:diffOps,_applyAll:applyAll,_writingCache:()=>writingCache,tab:TAB,

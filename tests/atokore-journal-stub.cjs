@@ -5,7 +5,7 @@
 // is checked in the browser (tests/e2e-v19/r61-restore-safety.spec.cjs). `fail` injects a refusal at the commit.
 function journalStub(w, initial, { undo = null, fail = null } = {}) {
   const clone = v => JSON.parse(JSON.stringify(v));
-  const db = { rev: 1, data: clone(initial), undo: undo ? clone(undo) : null, post: null, applied: new Set() };
+  const db = { rev: 1, data: clone(initial), undo: undo ? clone(undo) : null, post: null, applied: new Set(), revoked: new Set() };
   const listeners = new Set();
   const calls = { restore: 0, undo: 0, finish: 0 };
   const err = code => Object.assign(new Error(code), { code });
@@ -13,6 +13,7 @@ function journalStub(w, initial, { undo = null, fail = null } = {}) {
     try { w.localStorage.setItem('atokoreTrialV4', JSON.stringify(next)); } catch (e) { /* the display copy only */ } }
   function whole(kind, { opId, data, ifRev, undoId, undo: u, post }) {
     if (db.applied.has(opId)) return { already: true, rev: db.rev, data: clone(db.data) };
+    if (db.revoked.has(opId)) throw err('revoked');
     if (typeof fail === 'function') { const code = fail(kind); if (code) throw err(code); }
     if (db.post) throw err('post-pending');
     if (db.rev !== ifRev) throw err('conflict');
@@ -33,6 +34,13 @@ function journalStub(w, initial, { undo = null, fail = null } = {}) {
     restoreWhole: async req => { calls.restore++; return whole('restore', req); },
     undoWhole: async req => { calls.undo++; return whole('undo', req); },
     readWholeMeta: async () => ({ undo: db.undo ? clone(db.undo) : null, post: db.post ? clone(db.post) : null, rev: db.rev }),
+    // 第63回: the journal's answer whether an operation's staged photos may be removed (the real settleStage).
+    settleStage: async (opId, { revoke = false } = {}) => {
+      if (db.applied.has(opId)) return db.post && db.post.opId === opId ? 'keep' : 'finished';
+      if (db.revoked.has(opId)) return 'revoked';
+      if (!revoke) return 'uncommitted';
+      db.revoked.add(opId); return 'revoked';
+    },
     finishPost: async opId => { calls.finish++; if (db.post && db.post.opId === opId) { db.post = null; return true; } return false; },
     importUndo: async record => { if (db.undo || db.post) return false; db.undo = clone(record); return true; },
     onChange: f => { listeners.add(f); return () => listeners.delete(f); },
@@ -43,6 +51,8 @@ function photoStub() {
   const calls = { stage: 0, activate: 0, undo: 0, discard: 0 };
   return { calls, api: { parsePhotos: x => x || [], countPhotos: async () => 0,
     stageRestore: async () => { calls.stage++; }, activateRestore: async () => { calls.activate++; return 'done'; },
-    undoRestorePhotos: async () => { calls.undo++; return 'done'; }, discardStages: async () => { calls.discard++; return 0; } } };
+    undoRestorePhotos: async () => { calls.undo++; return 'done'; }, acceptMissingPhotos: async () => 'accepted',
+    // 第63回: staged sets are listed and removed per operation only (there is no "remove every staged set" any more).
+    listStages: async () => [], discardStage: async () => { calls.discard++; return 1; } } };
 }
 module.exports = { journalStub, photoStub };

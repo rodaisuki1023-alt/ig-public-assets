@@ -63,7 +63,9 @@ for (const code of ['abort', 'quota', 'conflict'])
     assert.deepEqual(committed(s), journalBefore, 'journal state and its undo copy unchanged');
     assert.deepEqual(memory(s.w), s.initial, 'in-memory state unchanged');
     assert.equal(s.photos.calls.activate, 0, 'photos were not replaced');
-    assert.equal(s.photos.calls.discard, 2, 'the staged photos are dropped (startup check + refusal)');
+    // 第63回: only this restore's own staged set is removed, once, after the journal revoked it (the start-up check
+    // finds no staged set here and removes nothing; before 第63回 it removed every staged set, other tabs' too).
+    assert.equal(s.photos.calls.discard, 1, 'this restore\'s own staged photos are dropped once, after the refusal');
     assert.match(s.w.document.getElementById('atkSafetyBanner').textContent, /何も変更していません/);
   });
 

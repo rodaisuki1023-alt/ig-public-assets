@@ -486,10 +486,10 @@ const R61='r61:',STAGE=R61+'stage:',ASIDE61=R61+'aside:',DONE=R61+'done:',UNDONE
 const isLive=k=>typeof k==='string'&&k.startsWith('[');
 const asidePrefix=op=>op==='legacy'?ASIDE:ASIDE61+op+':';
 async function stageRestore(op,parsed){
- if(typeof op!=='string'||!op)throw storageError();
+ if(typeof op!=='string'||!op||op.includes(':'))throw storageError();
  await transaction('readwrite',store=>{
   for(const p of parsed)store.put({bytes:p.bytes},STAGE+op+':'+p.k);
-  store.put({n:parsed.length,at:Date.now()},STAGE+op);   // the manifest last: present = every staged photo is written
+  store.put({n:parsed.length,at:Date.now(),v:63},STAGE+op);   // the manifest last: present = every staged photo is written
  });
  const n=await transaction('readonly',(store,done)=>{const r=store.get(STAGE+op);r.onsuccess=()=>done(r.result?.n)});
  if(n!==parsed.length)throw storageError();
@@ -498,12 +498,22 @@ function scan(store,then){
  const all=[],r=store.openCursor();
  r.onsuccess=()=>{const c=r.result;if(c){if(typeof c.key==='string')all.push([c.key,c.value]);c.continue();return}then(all)};
 }
-async function activateRestore(op){
+// 第63回 (H62-2): a generation fence IN the photo store. Every photo step of a restore or an undo names the journal
+// revision it belongs to (the post record's rev) and records it as GEN in the same photo transaction. A step whose
+// revision is not newer than GEN is stale (a delayed worker of an older restore or undo): it changes nothing.
+// A step already done (its DONE / UNDONE marker) is reported as such first, so a retry of the same step is harmless.
+const GEN='r63:gen';
+const fenced=(all,rev)=>{const g=all.find(([k])=>k===GEN);return Number.isSafeInteger(rev)&&g&&Number(g[1])>=rev};
+const setGen=(store,rev)=>{if(Number.isSafeInteger(rev))store.put(rev,GEN)};
+async function activateRestore(op,rev){
  let outcome='done';
  await transaction('readwrite',store=>scan(store,all=>{
   const has=k=>all.some(([x])=>x===k);
   if(has(DONE+op)){outcome='already';return}
-  if(!has(STAGE+op)){outcome='missing';store.put('missing',DONE+op);return}
+  if(fenced(all,rev)){outcome='stale';return}
+  // 第63回 (H62-1): the staged set is gone. Nothing is changed and nothing is marked: the restore's post-commit work
+  // stays pending (the person is told; see AtokoreDataSafety.finishWithoutPhotos for the confirmed way out).
+  if(!has(STAGE+op)){outcome='missing';return}
   for(const [k,v] of all){
    if(isLive(k)){store.put(v,ASIDE61+op+':'+k);store.delete(k)}
    // The previous undo copy of the photos is superseded: the journal's undo copy already names this restore.
@@ -511,30 +521,51 @@ async function activateRestore(op){
   }
   const prefix=STAGE+op+':';
   for(const [k,v] of all)if(k.startsWith(prefix)){store.put(v,k.slice(prefix.length));store.delete(k)}
-  store.delete(STAGE+op);store.put('activated',DONE+op);
+  store.delete(STAGE+op);store.put('activated',DONE+op);setGen(store,rev);
  }));
  for(const url of cache.values())if(url)root.URL.revokeObjectURL(url);cache.clear();
  return outcome;
 }
-async function undoRestorePhotos(op){
+// The person confirmed finishing a restore whose staged photos are gone: the photos stay as they are (the earlier
+// ones), and the restore is marked so that "復元前に戻す" leaves them alone. 'present' = the staged set is there after
+// all (activate instead).
+async function acceptMissingPhotos(op,rev){
+ let outcome='accepted';
+ await transaction('readwrite',store=>scan(store,all=>{
+  const has=k=>all.some(([x])=>x===k);
+  if(has(DONE+op)){outcome='already';return}
+  if(fenced(all,rev)){outcome='stale';return}
+  if(has(STAGE+op)){outcome='present';return}
+  store.put('missing',DONE+op);setGen(store,rev);
+ }));
+ return outcome;
+}
+async function undoRestorePhotos(op,rev){
  let outcome='done';
  await transaction('readwrite',store=>scan(store,all=>{
   if(all.some(([k])=>k===UNDONE+op)){outcome='already';return}
+  if(fenced(all,rev)){outcome='stale';return}
   // The restore's photos were never moved in (its staged set was missing): the live photos are still the earlier ones.
-  if(all.some(([k,v])=>k===DONE+op&&v==='missing')){outcome='none';store.delete(DONE+op);store.put('undone',UNDONE+op);return}
+  if(all.some(([k,v])=>k===DONE+op&&v==='missing')){outcome='none';store.delete(DONE+op);store.put('undone',UNDONE+op);setGen(store,rev);return}
   const prefix=asidePrefix(op);
   for(const [k] of all)if(isLive(k))store.delete(k);
   for(const [k,v] of all)if(k.startsWith(prefix)){store.put(v,k.slice(prefix.length));store.delete(k)}
-  store.delete(DONE+op);store.put('undone',UNDONE+op);
+  store.delete(DONE+op);store.put('undone',UNDONE+op);setGen(store,rev);
  }));
  for(const url of cache.values())if(url)root.URL.revokeObjectURL(url);cache.clear();
  return outcome;
 }
-// Staged photos of restores that never committed (refused, or the tab closed before the commit). `keep` is the
-// restore still finishing (the journal's post record), whose staged photos must stay.
-async function discardStages(keep){
+// 第63回 (H62-1): staged photos are listed and removed PER OPERATION only. There is no "remove every staged set"
+// any more: the caller (AtokoreDataSafety) removes a set only after the journal said that operation is finished or
+// revoked (AtokoreJournal.settleStage), so the staged photos of another tab's restore are never removed.
+async function listStages(){
+ return transaction('readonly',(store,done)=>scan(store,all=>done(all.filter(([k])=>k.startsWith(STAGE)&&!k.slice(STAGE.length).includes(':'))
+  .map(([k,v])=>({op:k.slice(STAGE.length),at:Number(v&&v.at)||0,n:Number(v&&v.n)||0,v:Number(v&&v.v)||0})))));
+}
+async function discardStage(op){
+ if(typeof op!=='string'||!op||op.includes(':'))return 0;
  let n=0;
- await transaction('readwrite',store=>scan(store,all=>{for(const [k] of all)if(k.startsWith(STAGE)&&!(keep&&(k===STAGE+keep||k.startsWith(STAGE+keep+':')))){store.delete(k);n++}}));
+ await transaction('readwrite',store=>scan(store,all=>{for(const [k] of all)if(k===STAGE+op||k.startsWith(STAGE+op+':')){store.delete(k);n++}}));
  return n;
 }
 // A rename keeps the device photo. Only a product that has a photo here is reported: a product
@@ -580,7 +611,7 @@ function install(){
  root.addEventListener('pagehide',()=>{dispose();resetShared();for(const url of cache.values())if(url)root.URL.revokeObjectURL(url);cache.clear()});
  root.addEventListener('pageshow',event=>{if(event.persisted){if(doc.getElementById('atkPhotoEditor'))root.closeM?.();root.renderHome?.();root.renderStock?.();detailPhoto()}});
 }
-const api=Object.freeze({key,fileKind,validBlob,compress,canSendManagedPhoto,createPhotoQueue,needsSending,exportPhotos,parsePhotos,countPhotos,replaceAll,undoReplace,stageRestore,activateRestore,undoRestorePhotos,discardStages,shareWaiting});
+const api=Object.freeze({key,fileKind,validBlob,compress,canSendManagedPhoto,createPhotoQueue,needsSending,exportPhotos,parsePhotos,countPhotos,replaceAll,undoReplace,stageRestore,activateRestore,acceptMissingPhotos,undoRestorePhotos,listStages,discardStage,shareWaiting});
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 root.AtokoreProductPhotos=api;
 if(doc)install();
