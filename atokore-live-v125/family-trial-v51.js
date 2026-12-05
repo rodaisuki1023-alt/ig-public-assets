@@ -33,9 +33,27 @@ function fresh(now=Date.now()){
   sent:[],prefs:{[P]:{},[M]:{}},log:[]};
 }
 let s=load();
-function load(){try{const v=JSON.parse(root.localStorage.getItem(KEY)||'null');if(v&&v.v===1&&Array.isArray(v.buys))return v}catch(_){}return fresh()}
+function load(){
+ try{
+  const v=JSON.parse(root.localStorage.getItem(KEY)||'null');
+  if(v?.v===1&&Array.isArray(v.buys)){
+   // Older trial versions wrote one row per event within the same simulated delivery.
+   const deliveries=new Map();
+   for(const row of Array.isArray(v.sent)?v.sent:[]){
+    if(!row||typeof row.recipientId!=='string'||!Number.isFinite(row.at))continue;
+    const key=JSON.stringify([row.recipientId,row.at]);
+    const delivery=deliveries.get(key)||{recipientId:row.recipientId,at:row.at,ids:[]};
+    for(const id of Array.isArray(row.ids)?row.ids:[row.id])
+     if(typeof id==='string'&&!delivery.ids.includes(id))delivery.ids.push(id);
+    if(delivery.ids.length)deliveries.set(key,delivery);
+   }
+   v.sent=[...deliveries.values()];return v;
+  }
+ }catch(_){}
+ return fresh();
+}
 function save(){try{root.localStorage.setItem(KEY,JSON.stringify(s))}catch(_){note('この端末に試用の状態を保存できませんでした（表示はそのまま使えます）')}}
-let lastNote='';
+let lastNote='',mineOnly=false;
 function note(t){lastNote=t}
 const members=()=>[{id:P,householdId:HH,active:true},{id:M,householdId:HH,active:!s.mamaLeft}];
 const active=id=>members().some(m=>m.id===id&&m.active);
@@ -98,7 +116,7 @@ function preview(){
  const current=e=>{
   if(e.kind==='assignment'){const b=s.buys.find(x=>x.id===e.subject);return !!b&&!b.bought&&b.assignee===e.recipientId&&b.response==='pending'}
   if(e.kind==='assignment-response'){const b=s.buys.find(x=>x.id===e.subject);return !!b&&!b.bought}
-  if(e.kind==='prep'){const c=s.children.find(x=>x.id===e.subject);return !!c&&c.prepBy===e.recipientId&&!childDone(c.id,rows)}
+  if(e.kind==='prep'){const c=s.children.find(x=>x.id===e.subject);return !!c&&c.prepBy===e.recipientId&&rows.some(r=>r.profileId===c.id)&&!childDone(c.id,rows)}
   if(e.kind==='refill'){const st=s.stock.find(x=>x.id===e.subject);return !!st&&st.qty<=(st.unit==='枚'?20:0)}
   return false;
  };
@@ -113,7 +131,7 @@ function html(){
  const me=s.viewer,{rows,shortage}=plan(),pv=preview();
  const btn=(attr,label,extra='')=>'<button type="button" '+attr+extra+'>'+esc(label)+'</button>';
  const who=id=>id?NAME[id]+(id===M&&s.mamaLeft?'（抜けた）':''):'なし';
- const buyRows=s.buys.map(b=>{
+ const buyRows=s.buys.filter(b=>!mineOnly||(!b.bought&&b.assignee===me)).map(b=>{
   // Who asked, in words that read naturally from this phone (never "なしへの返事").
   const asker=b.requester===me?'あなた':b.requester?NAME[b.requester]||'家族':'家族';
   const state=b.bought?'買いました':b.assignee?who(b.assignee)+'：'+({pending:'返事待ち',accepted:'買えるよ',declined:'今回は難しい'}[b.response]||''):b.response==='declined'?'担当なし（'+asker+'のお願いに「今回は難しい」と返事がありました）':'担当なし';
@@ -124,7 +142,7 @@ function html(){
     '<label class="atk-ft-select">頼む人<select data-ft-assign="'+b.id+'"><option value="">なし</option><option value="'+P+'"'+(b.assignee===P?' selected':'')+'>パパ</option><option value="'+M+'"'+(b.assignee===M?' selected':'')+(s.mamaLeft?' disabled':'')+'>ママ'+(s.mamaLeft?'（抜けました）':'')+'</option></select></label>'+
     btn('data-ft-bought="'+b.id+'"','買った')+'</div>')+'</li>';
  }).join('');
- const prep=s.children.map(c=>{
+ const prep=s.children.filter(c=>!mineOnly||c.prepBy===me).map(c=>{
   const mine=rows.filter(r=>r.profileId===c.id),done=childDone(c.id,rows);
   return '<li class="atk-ft-child"><div class="atk-ft-name"><b>'+esc(c.name)+'</b><small>'+esc(c.place)+'</small></div>'+
    '<label class="atk-ft-select">準備の担当<select data-ft-prepby="'+c.id+'"><option value="'+P+'"'+(c.prepBy===P?' selected':'')+'>パパ</option><option value="'+M+'"'+(c.prepBy===M?' selected':'')+(s.mamaLeft?' disabled':'')+'>ママ</option></select></label>'+
@@ -146,8 +164,9 @@ function html(){
   (lastNote?'<p class="atk-ft-note" role="status">'+esc(lastNote)+'</p>':'<p class="atk-ft-note" role="status"></p>')+
   '<div class="atk-ft-viewer" role="group" aria-label="表示する人">'+btn('data-ft-viewer="'+P+'" aria-pressed="'+(me===P)+'"','パパの画面')+btn('data-ft-viewer="'+M+'" aria-pressed="'+(me===M)+'"','ママの画面')+'</div>'+
   '<label class="atk-ft-check"><input type="checkbox" data-ft-left'+(s.mamaLeft?' checked':'')+'><span>ママが家族から抜けた（試用）</span></label>'+
-  '<h4>買い物と担当</h4><ul class="atk-ft-list">'+buyRows+'</ul>'+
-  '<h4>明日（'+esc(tomorrow().slice(5).replace('-','/'))+'）の保育園の準備</h4><ul class="atk-ft-list">'+prep+'</ul>'+
+  '<div class="atk-ft-viewer">'+btn('data-ft-mine aria-pressed="'+mineOnly+'"','自分の担当だけ表示')+'</div>'+
+  '<h4>買い物と担当</h4><ul class="atk-ft-list">'+(buyRows||'<li>担当の買い物はありません</li>')+'</ul>'+
+  '<h4>明日（'+esc(tomorrow().slice(5).replace('-','/'))+'）の保育園の準備</h4><ul class="atk-ft-list">'+(prep||'<li>担当の準備はありません</li>')+'</ul>'+
   '<h4>準備に足りない物</h4><ul class="atk-ft-short">'+short+'</ul>'+
   '<h4>'+NAME[me]+'のスマホに届く通知（プレビュー）</h4>'+
   '<div class="atk-ft-time"><span>試用の時刻：'+(time.getUTCMonth()+1)+'/'+time.getUTCDate()+' '+String(time.getUTCHours()).padStart(2,'0')+':00</span>'+
@@ -168,15 +187,16 @@ function render(){
  box.querySelector('.atk-ft-body').innerHTML=html();
 }
 doc.addEventListener('click',e=>{
- const t=e.target.closest?.('#atkFamilyTrial [data-ft-viewer],#atkFamilyTrial [data-ft-respond],#atkFamilyTrial [data-ft-bought],#atkFamilyTrial [data-ft-addshort],#atkFamilyTrial [data-ft-hour],#atkFamilyTrial [data-ft-deliver],#atkFamilyTrial [data-ft-reset]');if(!t)return;
+ const t=e.target.closest?.('#atkFamilyTrial [data-ft-mine],#atkFamilyTrial [data-ft-viewer],#atkFamilyTrial [data-ft-respond],#atkFamilyTrial [data-ft-bought],#atkFamilyTrial [data-ft-addshort],#atkFamilyTrial [data-ft-hour],#atkFamilyTrial [data-ft-deliver],#atkFamilyTrial [data-ft-reset]');if(!t)return;
+ if(t.hasAttribute('data-ft-mine')){mineOnly=!mineOnly;render();doc.querySelector('#atkFamilyTrial [data-ft-mine]')?.focus();return}
  lastNote='';
  if(t.dataset.ftViewer){s.viewer=t.dataset.ftViewer;note(NAME[s.viewer]+'の画面を表示しています')}
  else if(t.dataset.ftRespond){const [id,d]=t.dataset.ftRespond.split('|');respond(id,d)}
  else if(t.dataset.ftBought)bought(t.dataset.ftBought);
  else if(t.dataset.ftAddshort)addShortage(t.dataset.ftAddshort);
  else if(t.dataset.ftHour){const h=Number(t.dataset.ftHour);let n=atHour(s.now,h);if(n<=s.now)n+=86400000;s.now=n;note('試用の時刻を'+h+'時に進めました')}
- else if(t.hasAttribute('data-ft-deliver')){const pv=preview();for(const x of pv.send)for(const id of x.ids)s.sent.push({id,recipientId:x.recipientId,at:s.now});s.now+=31*60000;note(pv.send.length+'通を届いたことにしました（試用）。時刻を31分進めました')}
- else if(t.hasAttribute('data-ft-reset')){s=fresh();note('合成データを最初に戻しました')}
+ else if(t.hasAttribute('data-ft-deliver')){const pv=preview();for(const x of pv.send)s.sent.push({ids:x.ids,recipientId:x.recipientId,at:s.now});s.now+=31*60000;note(pv.send.length+'通を届いたことにしました（試用）。時刻を31分進めました')}
+ else if(t.hasAttribute('data-ft-reset')){s=fresh();mineOnly=false;note('合成データを最初に戻しました')}
  save();render();
 });
 doc.addEventListener('change',e=>{

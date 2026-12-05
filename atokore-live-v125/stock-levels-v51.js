@@ -148,6 +148,23 @@ function estimate(item,today){
   level,snoozed:!!snoozed,since:t.since,confirmedAt:t.confirmedAt,perDay:t.perDay,purchases:p.list.length,added:round1(p.list.reduce((a,e)=>a+e.u,0))};
 }
 
+/** A purchase window based on the lower end of the current estimate and the user's refill lead time.
+ * Recent logged purchase dates are context only: buying early or in bulk is not evidence of consumption. */
+function refillPlan(item,today){
+ const result=estimate(item,today);
+ if(result.status!=='estimate')return {status:result.status};
+ const track=readTrack(item.track);
+ const earlyDays=Math.max(0,result.range[0]-track.refillDays);
+ const lateDays=Math.max(0,result.range[1]-track.refillDays);
+ const dayAt=days=>dayOf(Date.parse(today+'T00:00:00Z')+days*DAY);
+ const purchaseDays=[...new Set(entries(item).filter(({entry})=>entry.day<=today&&
+  between(entry.day,today)<=STALE_DAYS&&entry.u>0&&
+  (!track.pieceUnit||!entry.pu||entry.pu===track.pieceUnit)&&
+  (!track.size||!entry.sz||entry.sz===track.size)).map(({entry})=>entry.day))];
+ return {status:'estimate',early:dayAt(earlyDays),late:dayAt(lateDays),due:earlyDays===0,
+  snoozed:result.snoozed,purchaseDays:purchaseDays.slice(-3)};
+}
+
 /** The level the screen shows: the person's own level wins; then a usable estimate; then the
  * existing qty/minQty rule (old data, read only); otherwise unknown. Source is always reported. */
 function displayLevel(item,today){
@@ -302,7 +319,7 @@ function units(item){
  const piece=container?(brand||(/おむつ|オムツ|パンツ|テープ|おしりふき/.test(String(item?.name||''))?'枚':'個')):unit;
  return {unit,container,piece};
 }
-const api=Object.freeze({units,LEVELS,LABEL,STALE_DAYS,DEFAULT_REFILL_DAYS,RATE_MODES,clean,readTrack,startTrack,estimate,displayLevel,setLevel,clearLevel,correct,editTrack,addPurchase,entryField,readEntry,entries,seenKeys,purchaseEntry,staleEntries,combinedPerDay,changeSize});
+const api=Object.freeze({units,LEVELS,LABEL,STALE_DAYS,DEFAULT_REFILL_DAYS,RATE_MODES,clean,readTrack,startTrack,estimate,refillPlan,displayLevel,setLevel,clearLevel,correct,editTrack,addPurchase,entryField,readEntry,entries,seenKeys,purchaseEntry,staleEntries,combinedPerDay,changeSize});
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 root.AtokoreStockLevels=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

@@ -277,11 +277,11 @@ async function init(){
  // The saved data could not be read nor set aside (storage-bootstrap): every save stays refused and nothing
  // here writes anything (data-safety keeps the lock).
  if(root.__atokoreStorageLock){active=false;return false}
- const store=ls();
- const rawKey=store?.getItem(KEY)??null;
- let legacy=null;try{legacy=JSON.parse(rawKey||'null')}catch(_){legacy=undefined}
- if(rawKey!==null&&!valid(legacy)){active=false;return false}         // unreadable: never overwritten
  try{
+  const store=ls();
+  const rawKey=store?.getItem(KEY)??null;
+  let legacy=null;try{legacy=JSON.parse(rawKey||'null')}catch(_){legacy=undefined}
+  if(rawKey!==null&&!valid(legacy)){active=false;return false}         // unreadable: never overwritten
   db=await open();
   // First start with the journal: the existing data becomes revision 1 (idempotent: only when none exists).
   const cur=await readCommitted();
@@ -390,6 +390,7 @@ const ready=init();
 root.AtokoreJournal=Object.freeze({
  ready,capture,replace,flush,view,
  active:()=>active,failed:()=>failed,
+ initializing:()=>active&&!initialized&&!failed,
  committedRev:()=>committed?committed.rev:null,
  committedData:()=>committed?clone(committed.data):null,
  readStored:async()=>{if(!db)return null;const c=await readCommitted();return c?clone(c.data):null},

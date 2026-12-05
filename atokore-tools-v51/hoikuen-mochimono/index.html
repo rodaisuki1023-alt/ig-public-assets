@@ -252,7 +252,21 @@ function paintWeek(){
   out.append(t);
  }
 }
-function paint(){paintKids();paintDays();paintEvents();paintDay();paintWeek();if(status)say(status,true)}
+// 第59回 (UX P2): the child and weekday tabs work from the keyboard as tabs: only the selected tab is in the Tab order,
+// ←／→ (and Home／End) move to the previous／next tab and select it, and after a repaint the focus stays on the
+// selected tab of the same row (it used to fall back to the page).
+function rovingTabs(row){for(const b of row.querySelectorAll('[role=tab]'))b.tabIndex=b.getAttribute('aria-selected')==='true'?0:-1}
+function paint(){
+ const focusRow=document.activeElement?.closest?.('[role=tablist]')?.id||null;
+ paintKids();paintDays();paintEvents();paintDay();paintWeek();if(status)say(status,true);
+ for(const id of ['kidTabs','dayTabs'])rovingTabs($(id));
+ if(focusRow)$(focusRow)?.querySelector('[aria-selected="true"]')?.focus();
+}
+for(const id of ['kidTabs','dayTabs'])$(id).addEventListener('keydown',e=>{
+ const tabs=[...e.currentTarget.querySelectorAll('[role=tab]')],at=tabs.indexOf(document.activeElement);if(at<0)return;
+ const to={ArrowRight:at+1,ArrowLeft:at-1,Home:0,End:tabs.length-1}[e.key];if(to===undefined)return;
+ e.preventDefault();tabs[(to+tabs.length)%tabs.length].click();
+});
 $('kidAdd').addEventListener('click',()=>{const v=$('kidName').value.trim().slice(0,20);if(!v)return say('呼び名を入れてください。',true);if(model.children.length>=L.MAX_CHILDREN)return;
  const first=model.children[0];model.children.push({id:uid('c'),name:v,sat:false,daily:first.daily.map(r=>({...r})),byDay:Object.fromEntries(Object.entries(first.byDay).map(([d,r])=>[d,r.map(x=>({...x}))]))});
  kid=model.children.length-1;$('kidName').value='';save();paint()});

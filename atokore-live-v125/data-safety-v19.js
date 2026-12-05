@@ -8,6 +8,8 @@
 'use strict';
 const KEY='atokoreTrialV4',HISTORY='atokoreHistoryV1',BEFORE_RESTORE=KEY+'BeforeRestore';
 const doc=typeof document==='undefined'?null:document;
+// The browser entry always includes the journal. Standalone library evaluations can use local storage.
+const journalExpected=!!doc?.currentScript;
 const valid=s=>!!s&&typeof s==='object'&&Array.isArray(s.items)&&Array.isArray(s.buys)&&Array.isArray(s.routines);
 function storage(){try{return root.localStorage||null}catch(e){return null}}
 function current(){return {items,buys,routines}}
@@ -30,19 +32,28 @@ function banner(message,kind){
   const text=doc.createElement('span');text.className='atk-safety-text';
   const close=doc.createElement('button');close.type='button';close.className='atk-safety-close';close.textContent='閉じる';
   close.addEventListener('click',()=>node.classList.remove('on'));
-  node.append(text,close);doc.body.appendChild(node);
+  // 第59回 (UX P1): when saving is stopped, the warning leads to the recovery steps instead of only 「閉じる」.
+  const action=doc.createElement('button');action.type='button';action.className='atk-safety-action';action.textContent='復旧の手順を開く';action.hidden=true;
+  action.addEventListener('click',()=>{node.classList.remove('on');openBackup()});
+  node.append(text,action,close);doc.body.appendChild(node);
  }
  node.dataset.kind=kind||'error';
  node.querySelector('.atk-safety-text').textContent=message;
+ const action=node.querySelector('.atk-safety-action');
+ if(action){let stopped=false;try{stopped=kind!=='info'&&(recoveryRequired()||locked())}catch(e){}action.hidden=!stopped}
  node.classList.add('on');
- clearTimeout(banner.timer);banner.timer=setTimeout(()=>node.classList.remove('on'),kind==='info'?4500:8000);
+ // 第59回 (UX P1): an error stays until it is closed (it used to vanish after 8 s); only information fades.
+ clearTimeout(banner.timer);if(kind==='info')banner.timer=setTimeout(()=>node.classList.remove('on'),4500);
 }
 
 // Set by storage-bootstrap-v19.js when the saved data could neither be read nor set aside:
 // writing now would overwrite the only copy, so every save path refuses until reload.
 const LOCK_MESSAGE='以前の保存データを読み込めず、退避もできなかったため、元のデータを守るために保存を止めています。端末の空き容量を増やしてから再読み込みしてください。マイページ「データのバックアップ」から元のデータをファイルに保存できます。';
 const locked=()=>!!root.__atokoreStorageLock;
-function assertWritable(){if(locked())throw Error(LOCK_MESSAGE)}
+function assertWritable(){
+ if(locked())throw Error(LOCK_MESSAGE);
+ if(journalMissing())throw Error(journalCheckMessage());
+}
 
 // ---- Several tabs (Work 9th): saving goes through the atomic journal (local-journal-v51.js, IndexedDB
 // transactions). The Work 8th three-way merge on re-read localStorage was removed: it could not be atomic.
@@ -100,14 +111,23 @@ function parseBackup(text){
 }
 
 const photosApi=()=>root.AtokoreProductPhotos;
-// Product photos are part of the backup (format 2). Saving a backup is always possible, also while
-// sharing with the family.
-async function exportBackup(){
+// Product photos are part of the backup (format 2). A ready shared household can export a backup.
+const JOURNAL_CHECK_MESSAGE='保存データを確認中です。確認が終わるまでお待ちください。';
+const RECOVERY_BACKUP_MESSAGE='保存順序を確認できないため、通常のバックアップは作成できません。復旧調査用データを保存してください。';
+async function exportBackup(status){
+ const canExport=()=>{
+  if(journalInitializing()){status.textContent=journalCheckMessage();return false}
+  if(!recoveryRequired())return true;
+  status.textContent=RECOVERY_BACKUP_MESSAGE;
+  return false;
+ };
+ if(!canExport())return;
  const store=storage();let history=[];
  try{history=JSON.parse(store?.getItem(HISTORY)||'[]')}catch(e){}
  const data=JSON.parse(JSON.stringify(current()));
  let photos=[],missing=0;
  try{if(photosApi()?.exportPhotos)({photos,missing}=await photosApi().exportPhotos(data.items))}catch(e){missing=-1}
+ if(!canExport())return;
  const body=JSON.stringify({app:'atokore',format:2,exportedAt:new Date().toISOString(),data,history,photos},null,1);
  const stamp=new Date().toISOString().slice(0,10).replace(/-/g,'');
  download(body,'atokore-backup-'+stamp+'.json','application/json');
@@ -123,7 +143,17 @@ function download(body,name,type){
 
 // Both file restore and its undo replace the whole local list. Check again after
 // an asynchronous confirmation: sharing may have started while it was open.
+function journalMissing(){return journalExpected&&!root.AtokoreJournal}
+function journalInitializing(){return journalMissing()||root.AtokoreJournal?.initializing?.()===true}
+function journalCheckMessage(){
+ return journalMissing()&&doc.readyState==='complete'
+  ? '保存データを確認できません。ページを開き直してください。'
+  : JOURNAL_CHECK_MESSAGE;
+}
+function recoveryRequired(){return root.AtokoreJournal?.failed?.()===true&&root.AtokoreJournal?.committedRev?.()===null}
 function restoreAllowed(){
+ if(journalInitializing()){banner(journalCheckMessage(),'info');return false}
+ if(recoveryRequired()){banner('保存順序を確認できないため復元を止めています。先に復旧調査用データを保存してください。','error');return false}
  if(locked()){banner(LOCK_MESSAGE,'error');return false}
  if(root.AtokoreHousehold?.homeState?.().joined){banner('家族共有に参加している間は、バックアップの復元・復元前に戻す操作はできません。共有中の一覧が置き換わるためです。','error');return false}
  return true;
@@ -133,15 +163,27 @@ function applyRestore(parsed){
  if(!restoreAllowed())return false;
  if(!store){banner('この端末では保存領域を使えないため復元できません。','error');return false}
  const previous=JSON.stringify(current());
- try{store.setItem(BEFORE_RESTORE,JSON.stringify({at:Date.now(),data:JSON.parse(previous)}))}
- catch(e){banner('現在のデータを退避できなかったため、復元を中止しました（何も変更していません）。','error');return false}
+ // 第59回: the undo copy of an EARLIER restore is kept until this restore is saved. If the save is refused, the copy
+ // written here is taken back, but only while it is still ours: another tab may have written its own copy meanwhile.
+ const KEEP_FAILED='現在のデータを退避できなかったため、復元を中止しました（何も変更していません）。';
+ let priorUndo=null;try{priorUndo=store.getItem(BEFORE_RESTORE)}catch(e){banner(KEEP_FAILED,'error');return false}
+ const undoCopy=JSON.stringify({at:Date.now(),data:JSON.parse(previous)});
+ try{store.setItem(BEFORE_RESTORE,undoCopy)}
+ catch(e){banner(KEEP_FAILED,'error');return false}
  const before=JSON.parse(previous);
  assign(parsed.state);
- if(!save()){assign(before);return false}
- if(parsed.history){try{store.setItem(HISTORY,JSON.stringify(parsed.history))}catch(e){}}
+ if(!save()){
+  assign(before);
+  try{if(store.getItem(BEFORE_RESTORE)===undoCopy){if(priorUndo===null)store.removeItem(BEFORE_RESTORE);else store.setItem(BEFORE_RESTORE,priorUndo)}}
+  catch(e){banner('復元できませんでした。以前の「復元前に戻す」用の控えを元に戻せなかった可能性があります。','error')}
+  return false;
+ }
+ // 第59回: a history that cannot be written is told, not hidden (the data itself is already saved above).
+ let historyFailed=false;
+ if(parsed.history){try{store.setItem(HISTORY,JSON.stringify(parsed.history))}catch(e){historyFailed=true;root.console?.error?.('あとこれ: 復元した変更履歴を保存できません',e)}}
  try{root.render?.()}catch(e){}
- const done='復元しました（ストック'+parsed.state.items.length+'件・買い物'+parsed.state.buys.length+'件・いつものリスト'+parsed.state.routines.length+'件）。'+(parsed.dropped?'形式が正しくない'+parsed.dropped+'件は読み込みませんでした。':'');
- banner(done,'info');
+ const done='復元しました（ストック'+parsed.state.items.length+'件・買い物'+parsed.state.buys.length+'件・いつものリスト'+parsed.state.routines.length+'件）。'+(parsed.dropped?'形式が正しくない'+parsed.dropped+'件は読み込みませんでした。':'')+(historyFailed?'変更履歴だけは保存できませんでした（端末の空き容量を確認してください）。':'');
+ banner(done,historyFailed?'error':'info');
  // Photos follow the restored products; the current photos are set aside for "復元前に戻す".
  const photos=photosApi()?.parsePhotos?.(parsed.photos,parsed.state.items)||[];
  Promise.resolve(photosApi()?.replaceAll?.(photos)).then(()=>{try{root.render?.()}catch(e){}})
@@ -174,16 +216,63 @@ function el(tag,props,children){
  return node;
 }
 
+// Read-only recovery evidence, not a restorable backup. Preserve the exact strings
+// without interpreting whether a legacy operation was already applied.
+function recoverySnapshot(store){
+ if(!store)throw Error('保存領域を読み出せません');
+ const allowed=k=>typeof k==='string'&&(k===KEY||k===KEY+':jsum'||k===KEY+':journal-seed-v51'||k===KEY+'OldTabWrite'||k.startsWith(KEY+':wal:'));
+ const read=()=>{
+  const keys=[];for(let i=0;i<store.length;i++){const k=store.key(i);if(allowed(k))keys.push(k)}
+  return [...new Set(keys)].sort().map(key=>{const raw=store.getItem(key);if(raw===null)throw Error('保存内容が変化しました');return {key,raw}});
+ };
+ const entries=read();
+ if(!entries.length||JSON.stringify(entries)!==JSON.stringify(read()))throw Error('保存内容を確認できません。ほかの画面を閉じてから再試行してください。');
+ return {app:'atokore-journal-recovery',format:1,entries};
+}
+// 第59回 (UX P1): the backup / recovery sheet is a dialog. Focus moves into it when it opens (the title, so the reason
+// is read first), Tab stays inside, Esc closes it, and the focus goes back to the control that opened it.
+function backupDialog(modal,title,opener){
+ if(!modal||!title)return;
+ if(!title.id)title.id='atkBackupTitle';
+ title.setAttribute('tabindex','-1');
+ modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-labelledby',title.id);
+ if(!modal.__atkBackupDialog){
+  const state={opener:opener||null};
+  const keys=e=>{
+   if(e.key==='Escape'){e.preventDefault();root.closeM?.();return}
+   if(e.key!=='Tab')return;
+   const list=[...modal.querySelectorAll('button,[href],input:not(.atk-backup-file),select,textarea,[tabindex]:not([tabindex="-1"])')].filter(n=>!n.disabled&&n.offsetParent!==null);
+   if(!list.length)return;
+   const first=list[0],last=list[list.length-1];
+   if(e.shiftKey&&(doc.activeElement===first||doc.activeElement===title)){e.preventDefault();last.focus()}
+   else if(!e.shiftKey&&doc.activeElement===last){e.preventDefault();first.focus()}
+  };
+  const watch=new MutationObserver(()=>{
+   if(modal.classList.contains('on'))return;
+   watch.disconnect();modal.removeEventListener('keydown',keys);delete modal.__atkBackupDialog;
+   modal.removeAttribute('role');modal.removeAttribute('aria-modal');modal.removeAttribute('aria-labelledby');
+   const back=state.opener;if(back&&back.isConnected&&typeof back.focus==='function')try{back.focus()}catch(e){}
+  });
+  watch.observe(modal,{attributes:true,attributeFilter:['class']});
+  modal.addEventListener('keydown',keys);
+  modal.__atkBackupDialog=state;
+ }
+ try{title.focus({preventScroll:false})}catch(e){}
+}
 function openBackup(){
+ // The sheet explains the stop itself: a warning left at the top (errors no longer fade) would cover its title.
+ doc.getElementById('atkSafetyBanner')?.classList.remove('on');
+ const modalEl=doc.getElementById('modal'),reopening=!!modalEl?.__atkBackupDialog&&modalEl.classList.contains('on');
+ const opener=reopening?modalEl.__atkBackupDialog.opener:doc.activeElement;
  root.openM?.('');
  const sheet=doc.getElementById('sheet');if(!sheet)return;
  const close=el('button',{type:'button',class:'close',text:'閉じる'});close.addEventListener('click',()=>root.closeM?.());
  const counts=current();
  const exportBtn=el('button',{type:'button',class:'atk-backup-primary',text:'バックアップファイルを保存'});
- exportBtn.addEventListener('click',exportBackup);
  const file=el('input',{type:'file',accept:'application/json,.json',class:'atk-backup-file','aria-label':'バックアップファイルを選択'});
  const pick=el('button',{type:'button',class:'atk-backup-secondary',text:'バックアップから復元'});
  const status=el('p',{class:'atk-backup-status',role:'status'});
+ exportBtn.addEventListener('click',()=>exportBackup(status));
  // While sharing, restoring a file on one device would overwrite what the family shares.
  const shared=!!root.AtokoreHousehold?.homeState?.().joined;
  const blocked=el('div',{class:'atk-backup-blocked',hidden:''},[
@@ -233,9 +322,43 @@ function openBackup(){
   });
   children.splice(3,0,el('p',{class:'atk-backup-status',text:LOCK_MESSAGE}),raw);
  }
+ if(recoveryRequired()){
+  exportBtn.disabled=true;
+  pick.disabled=true;
+  status.textContent=RECOVERY_BACKUP_MESSAGE;
+  // 第59回 (UX P1/P2): what to save comes first — a heading, why, where the file goes and what it holds — then the
+  // button and its own result line right under it (the result used to appear below the screen). The normal backup
+  // follows under its own heading, so its text (「写真を…ひとつのファイルに」) is not read as describing this file.
+  const recovery=el('button',{type:'button',class:'atk-backup-primary atk-recovery-save',text:'復旧調査用データを保存（復元用ではありません）'});
+  const recoveryStatus=el('p',{class:'atk-backup-status atk-recovery-status',role:'status'});
+  recovery.addEventListener('click',()=>{
+   try{
+    const snapshot=recoverySnapshot(storage());
+    download(JSON.stringify(snapshot,null,1),'atokore-recovery-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'.json','application/json');
+    recoveryStatus.textContent='復旧調査用ファイルを作成しました。ファイルアプリで保存を確認してください。';
+   }catch(e){recoveryStatus.textContent='復旧調査用データを保存できませんでした。元のデータは変更していません。'}
+   try{recoveryStatus.scrollIntoView({block:'nearest'})}catch(e){}
+  });
+  const where=el('p',{class:'atk-backup-note',text:'保存先：この端末の「ファイル」（ダウンロード）。中身：この端末に保存されている在庫などのデータと、保存待ちの変更の記録（そのままの形）。写真は含みません。'});
+  children.splice(2,0,el('h3',{class:'atk-recovery-title',text:'保存の確認が必要です'}),el('p',{class:'atk-backup-status',text:'保存の順序を確認できない場合があります。サイトデータを消したり、古いバックアップを復元したりしないでください。復旧調査用ファイルには在庫などの情報が含まれます。端末内の安全な場所に保管し、不用意に共有しないでください。写真の保存領域そのものは読み出しません。'}),where,recovery,recoveryStatus,el('h3',{class:'atk-backup-normal-title',text:'通常のバックアップ（いまは停止中）'}));
+ }
+ // 第59回 (UX P2): while the data is locked, choosing a file is refused before the picker opens, with the reason.
+ if(locked()){pick.disabled=true;if(!status.textContent)status.textContent='保存を止めているため、いまは復元できません。先に元のデータをファイルに保存してください。'}
  let hasUndo=false;try{hasUndo=!!storage()?.getItem(BEFORE_RESTORE)}catch(e){}
  if(hasUndo){const undo=el('button',{type:'button',class:'atk-backup-undo',text:'復元する前の状態に戻す'});undo.addEventListener('click',undoRestore);children.push(undo)}
  sheet.replaceChildren(...children);
+ backupDialog(modalEl,children[1],opener);
+ if(journalInitializing()){
+  exportBtn.disabled=true;
+  pick.disabled=true;
+  status.textContent=journalCheckMessage();
+  const refresh=()=>{
+   if(exportBtn.isConnected&&doc.getElementById('modal')?.classList.contains('on'))openBackup();
+  };
+  const journalReady=root.AtokoreJournal?.ready;
+  if(journalReady)journalReady.then(refresh,()=>{status.textContent=RECOVERY_BACKUP_MESSAGE});
+  else if(doc.readyState!=='complete')root.addEventListener('load',refresh,{once:true});
+ }
 }
 
 function installEntry(){
@@ -260,7 +383,7 @@ function bootNotices(){
  }
 }
 
-const api=Object.freeze({parseBackup,valid,save,assertWritable,notify:(m,k)=>banner(m,k)});
+const api=Object.freeze({parseBackup,recoverySnapshot,valid,save,assertWritable,notify:(m,k)=>banner(m,k)});
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 root.AtokoreDataSafety=api;
 root.atkOpenBackup=openBackup;
