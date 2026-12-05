@@ -70,7 +70,7 @@ ul.items label.check{display:flex;align-items:center;gap:10px;flex:1;min-height:
    from the card's edge) and the gap shrinks with the width (1-6px). Below 360px the weekday card itself spans the
    screen (no side margin, border or rounding), so at 320px the row has 314px: 308px of tabs and 1px gaps. */
 #dayTabs{flex-wrap:nowrap;overflow:visible;margin:0 -11px;gap:clamp(1px,calc((100% - 308px) / 6),6px)}
-#dayTabs button{flex:1 1 0;min-width:44px;padding:8px 0;white-space:nowrap}
+#dayTabs button{flex:1 1 0;min-width:44px;padding:8px 0;white-space:normal;overflow-wrap:anywhere;line-height:1.15}
 @media (max-width:359.98px){section#weekCard{margin-left:-16px;margin-right:-16px;border-left:0;border-right:0;border-radius:0}}
 label.sat{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:700;margin:8px 0 0;cursor:pointer}
 label.sat input{width:24px;height:24px;flex:none}

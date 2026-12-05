@@ -162,7 +162,33 @@ function detailPhoto(){
   if(url){if(!image){image=element('img','atk-detail-photo');image.alt='商品の写真';head.prepend(image)}image.src=url}
   else image?.remove();
   const button=head.querySelector('.atk-photo-open');if(button)button.textContent=url?'写真を変更':'写真を設定';
+  // 第61回 (Muse C-2): the device photo can be seen large from the detail screen.
+  let zoom=head.querySelector('.atk-photo-zoom');
+  if(url&&!zoom){zoom=element('button','atk-photo-zoom','写真を大きく見る');zoom.type='button';zoom.addEventListener('click',()=>{const img=head.querySelector('.atk-detail-photo');if(img?.src)openViewer(img.src,item.name,zoom)});button?button.before(zoom):head.append(zoom)}
+  else if(!url)zoom?.remove();
+  if(image&&!image.dataset.atkZoomBound){image.dataset.atkZoomBound='1';image.addEventListener('click',()=>{if(image.src)openViewer(image.src,item.name,head.querySelector('.atk-photo-zoom')||image)})}
  }).catch(()=>{});
+}
+// 第61回 (Muse C-2): a full-screen view of a photo already on this device (the same object URL: nothing is sent or
+// fetched, and the photo's permission, removal and expiry rules are untouched). It is a dialog: the focus goes to its
+// close button, Tab stays inside, Esc / either 閉じる / a tap on the dark area closes it, and the focus returns to
+// the control that opened it. A second 閉じる sits at the bottom for one-handed use; pinch zoom stays allowed on the
+// photo itself (data-atk-zoomable, see zoom-guard-v51.js).
+function openViewer(src,name,opener){
+ doc.getElementById('atkPhotoViewer')?.remove();
+ const box=element('div','atk-photo-viewer');box.id='atkPhotoViewer';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','「'+name+'」の写真');
+ const top=element('button','atk-photo-viewer-close','閉じる');top.type='button';
+ const img=element('img','atk-photo-viewer-img');img.alt='「'+name+'」の写真（この端末に保存されている写真）';img.src=src;img.setAttribute('data-atk-zoomable','');
+ const bottom=element('button','atk-photo-viewer-close atk-photo-viewer-bottom','閉じる');bottom.type='button';
+ const close=()=>{box.remove();doc.removeEventListener('keydown',keys,true);if(opener?.isConnected)try{opener.focus()}catch(_){}};
+ const keys=e=>{
+  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();return}
+  if(e.key==='Tab'){e.preventDefault();(doc.activeElement===top?bottom:top).focus()}
+ };
+ top.addEventListener('click',close);bottom.addEventListener('click',close);
+ box.addEventListener('click',e=>{if(e.target===box)close()});
+ box.append(top,img,bottom);doc.body.append(box);doc.addEventListener('keydown',keys,true);
+ top.focus();
 }
 function openEditor(id){
  const item=readItem(id);if(!item)return;
@@ -450,6 +476,67 @@ async function undoReplace(){
  });
  for(const url of cache.values())if(url)root.URL.revokeObjectURL(url);cache.clear();
 }
+// 第61回 (Work High): the restore no longer replaces the photos in one step after the data is saved. The photos of a
+// restore are STAGED here before the data is committed (a restore whose photos cannot be staged is refused, nothing
+// changed); the journal commits the data, the undo copy and a `post` record together; then activateRestore moves the
+// staged photos in and sets the current ones aside for "復元前に戻す", in ONE photo transaction. Every step is
+// idempotent (markers), so the roll-forward that runs again at the next start after a crash can never apply twice.
+// Live photos are the keys that start with "["; nothing else in this store is a live photo.
+const R61='r61:',STAGE=R61+'stage:',ASIDE61=R61+'aside:',DONE=R61+'done:',UNDONE=R61+'undone:';
+const isLive=k=>typeof k==='string'&&k.startsWith('[');
+const asidePrefix=op=>op==='legacy'?ASIDE:ASIDE61+op+':';
+async function stageRestore(op,parsed){
+ if(typeof op!=='string'||!op)throw storageError();
+ await transaction('readwrite',store=>{
+  for(const p of parsed)store.put({bytes:p.bytes},STAGE+op+':'+p.k);
+  store.put({n:parsed.length,at:Date.now()},STAGE+op);   // the manifest last: present = every staged photo is written
+ });
+ const n=await transaction('readonly',(store,done)=>{const r=store.get(STAGE+op);r.onsuccess=()=>done(r.result?.n)});
+ if(n!==parsed.length)throw storageError();
+}
+function scan(store,then){
+ const all=[],r=store.openCursor();
+ r.onsuccess=()=>{const c=r.result;if(c){if(typeof c.key==='string')all.push([c.key,c.value]);c.continue();return}then(all)};
+}
+async function activateRestore(op){
+ let outcome='done';
+ await transaction('readwrite',store=>scan(store,all=>{
+  const has=k=>all.some(([x])=>x===k);
+  if(has(DONE+op)){outcome='already';return}
+  if(!has(STAGE+op)){outcome='missing';store.put('missing',DONE+op);return}
+  for(const [k,v] of all){
+   if(isLive(k)){store.put(v,ASIDE61+op+':'+k);store.delete(k)}
+   // The previous undo copy of the photos is superseded: the journal's undo copy already names this restore.
+   else if(k.startsWith(ASIDE)||(k.startsWith(ASIDE61)&&!k.startsWith(ASIDE61+op+':'))||(k.startsWith(DONE)||k.startsWith(UNDONE)))store.delete(k);
+  }
+  const prefix=STAGE+op+':';
+  for(const [k,v] of all)if(k.startsWith(prefix)){store.put(v,k.slice(prefix.length));store.delete(k)}
+  store.delete(STAGE+op);store.put('activated',DONE+op);
+ }));
+ for(const url of cache.values())if(url)root.URL.revokeObjectURL(url);cache.clear();
+ return outcome;
+}
+async function undoRestorePhotos(op){
+ let outcome='done';
+ await transaction('readwrite',store=>scan(store,all=>{
+  if(all.some(([k])=>k===UNDONE+op)){outcome='already';return}
+  // The restore's photos were never moved in (its staged set was missing): the live photos are still the earlier ones.
+  if(all.some(([k,v])=>k===DONE+op&&v==='missing')){outcome='none';store.delete(DONE+op);store.put('undone',UNDONE+op);return}
+  const prefix=asidePrefix(op);
+  for(const [k] of all)if(isLive(k))store.delete(k);
+  for(const [k,v] of all)if(k.startsWith(prefix)){store.put(v,k.slice(prefix.length));store.delete(k)}
+  store.delete(DONE+op);store.put('undone',UNDONE+op);
+ }));
+ for(const url of cache.values())if(url)root.URL.revokeObjectURL(url);cache.clear();
+ return outcome;
+}
+// Staged photos of restores that never committed (refused, or the tab closed before the commit). `keep` is the
+// restore still finishing (the journal's post record), whose staged photos must stay.
+async function discardStages(keep){
+ let n=0;
+ await transaction('readwrite',store=>scan(store,all=>{for(const [k] of all)if(k.startsWith(STAGE)&&!(keep&&(k===STAGE+keep||k.startsWith(STAGE+keep+':')))){store.delete(k);n++}}));
+ return n;
+}
 // A rename keeps the device photo. Only a product that has a photo here is reported: a product
 // without a photo is never told that "the photo" could not be carried over.
 async function moveIdentity(before,after){
@@ -493,7 +580,7 @@ function install(){
  root.addEventListener('pagehide',()=>{dispose();resetShared();for(const url of cache.values())if(url)root.URL.revokeObjectURL(url);cache.clear()});
  root.addEventListener('pageshow',event=>{if(event.persisted){if(doc.getElementById('atkPhotoEditor'))root.closeM?.();root.renderHome?.();root.renderStock?.();detailPhoto()}});
 }
-const api=Object.freeze({key,fileKind,validBlob,compress,canSendManagedPhoto,createPhotoQueue,needsSending,exportPhotos,parsePhotos,countPhotos,replaceAll,undoReplace,shareWaiting});
+const api=Object.freeze({key,fileKind,validBlob,compress,canSendManagedPhoto,createPhotoQueue,needsSending,exportPhotos,parsePhotos,countPhotos,replaceAll,undoReplace,stageRestore,activateRestore,undoRestorePhotos,discardStages,shareWaiting});
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 root.AtokoreProductPhotos=api;
 if(doc)install();

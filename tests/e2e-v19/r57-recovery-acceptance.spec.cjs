@@ -44,7 +44,8 @@ test('ambiguous recovery exports exact originals through a native download and r
   try {
     await setup(page, { ...previous, r57SyntheticUnrelated: 'exclude-this' }, false);
     await openBackup(page);
-    await expect(page.getByText(/サイトデータを消したり/)).toBeVisible();
+    // 第61回: the page's own save-stopped warning says the same; the sheet's explanation is the one checked here.
+    await expect(page.locator('#sheet').getByText(/サイトデータを消したり/)).toBeVisible();
     const button = page.getByRole('button', { name: label, exact: true });
     await expect(button).toBeVisible();
     await page.screenshot({ path: info.outputPath('recovery-sheet.png') });

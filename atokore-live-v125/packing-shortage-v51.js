@@ -68,6 +68,17 @@ function candidates(names,bridge){
   return '<div class="atk-pack-cands"><p class="atk-pack-cands-head">「'+esc(name)+'」の候補（'+c.stocks.length+'件）</p><ul>'+rows+'</ul></div>';
  }).join('');
 }
+// 第61回 (Muse C-3): a consumable that is not registered as stock can be put on the shopping list from here, one by
+// one or all at once. Only a shopping row is made (the shopping owner's same-name check prevents a second row, also when
+// several children need it); stock is never created or changed, so "unknown" never becomes a guessed amount.
+function unregistered(names){
+ if(!names.length)return '';
+ return '<div class="atk-pack-unreg"><p class="atk-pack-cands-head">在庫に登録していない消耗品</p><ul>'+
+  names.map(n=>'<li><span class="atk-pack-cand-name">'+esc(withCount(n))+'</span><button type="button" class="atk-pack-cand-add" data-pack-unreg-add="'+esc(n)+'">買い物リストへ</button></li>').join('')+'</ul>'+
+  (names.length>1?'<button type="button" class="atk-pack-short-add" data-pack-unreg-all>未登録の'+names.length+'件を買い物リストへ</button>':'')+
+  '<p class="atk-pack-short-note">買い物リストに入れるだけです。在庫には追加しません（買ったときに「買った」で在庫に入ります）。</p></div>';
+}
+const resultText=r=>r?.status==='added'?(r.name||'商品')+'を買い物リストに追加しました。':r?.status==='already'?'すでに買い物リストにあります。':r?.status==='failed'?'買い物リストに保存できませんでした。空き容量を確認してください。':'追加できませんでした。';
 function paint(){
  const bridge=root.AtokoreKitShoppingV50,list=pending();
  let box=doc.getElementById('atkPackShort');
@@ -81,20 +92,35 @@ function paint(){
  const line=(title,names,cls)=>names.length?'<li class="'+cls+'"><b>'+esc(title)+'</b>'+names.map(n=>esc(withCount(n))).join('、')+'</li>':'';
  box.innerHTML='<summary><span>出かける前の確認</span><span class="atk-pack-short-count">'+(total?'要確認 '+total+'件':'買い物リストにあり')+'</span></summary>'+
   '<ul>'+line('在庫0：',c.zero,'zero')+line('サイズ・種類を選んでください：',c.choose,'choose')+line('在庫を確認してください：',c.unknown,'unknown')+line('買い物リストにあります：',c.queued,'queued')+'</ul>'+
-  candidates(c.choose,bridge)+
+  candidates(c.choose,bridge)+unregistered(c.unknown)+
   (c.zero.length?'<button type="button" class="atk-pack-short-add" data-pack-short-add>在庫0の'+c.zero.length+'件を買い物リストへ</button>':'')+
   '<p class="atk-pack-short-note">チェックしても在庫の数は変わりません。必要な枚数は家庭ごとに違うため、足りるかどうかは決めつけません。</p>'+
   (lastMessage?'<p class="atk-pack-short-msg" role="status">'+esc(lastMessage)+'</p>':'');
  if(open)box.open=true;
 }
 section.addEventListener('click',event=>{
+ const one=event.target.closest?.('[data-pack-unreg-add]'),all=event.target.closest?.('[data-pack-unreg-all]');
+ if((one||all)&&!busy){
+  const bridge=root.AtokoreKitShoppingV50,list=pending();if(!bridge?.add||!list)return;
+  busy=true;(one||all).disabled=true;
+  try{
+   // Re-classified at the tap: a product registered or queued meanwhile is not added as unregistered.
+   const now=classify(list.map(x=>x.name),bridge.choices).unknown;
+   const names=one?now.filter(n=>n===one.dataset.packUnregAdd):now;
+   if(one&&!names.length)lastMessage='状態が変わったため追加していません。表示を確認してください。';
+   else if(one)lastMessage=resultText(bridge.add(names[0]));
+   else{let added=0,failed=0;for(const n of names){const r=bridge.add(n);if(r?.status==='added')added++;else if(r?.status==='failed')failed++}
+    lastMessage=failed?'買い物リストに保存できなかった商品があります（'+failed+'件）。空き容量を確認してください。':added?added+'件を買い物リストに追加しました。':'追加する商品はありませんでした。'}
+  }finally{busy=false;paint();const box=doc.getElementById('atkPackShort');if(box)box.open=true;setTimeout(()=>{lastMessage='';paint()},8000)}
+  return;
+ }
  const pick=event.target.closest?.('[data-pack-cand-add]');
  if(pick&&!busy){
   const bridge=root.AtokoreKitShoppingV50;if(!bridge?.add)return;
   busy=true;pick.disabled=true;
   try{
    const r=bridge.add(pick.dataset.packCandAdd,pick.dataset.packCandId);
-   lastMessage=r?.status==='added'?(r.name||'商品')+'を買い物リストに追加しました。':r?.status==='already'?'すでに買い物リストにあります。':r?.status==='failed'?'買い物リストに保存できませんでした。空き容量を確認してください。':'追加できませんでした。';
+   lastMessage=resultText(r);
   }finally{busy=false;paint();const box=doc.getElementById('atkPackShort');if(box)box.open=true;setTimeout(()=>{lastMessage='';paint()},8000)}
   return;
  }

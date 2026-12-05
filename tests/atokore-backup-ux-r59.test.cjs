@@ -75,7 +75,9 @@ test('the recovery sheet reads in order: title, why, where and what, the button,
   const modal = w.document.getElementById('modal');
   assert.equal(modal.getAttribute('role'), 'dialog');
   assert.equal(modal.getAttribute('aria-modal'), 'true');
-  assert.equal(w.document.getElementById(modal.getAttribute('aria-labelledby')).textContent, 'データのバックアップ');
+  // 第61回 (Muse B-1): while saving is stopped the dialog is named after the recovery (not the backup), with its reason.
+  assert.equal(w.document.getElementById(modal.getAttribute('aria-labelledby')).textContent, '保存の確認が必要です');
+  assert.match(w.document.getElementById(modal.getAttribute('aria-describedby')).textContent, /データは消えていません/);
   assert.equal(w.document.activeElement, w.document.getElementById(modal.getAttribute('aria-labelledby')));
 });
 

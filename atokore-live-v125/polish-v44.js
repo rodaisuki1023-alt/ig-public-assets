@@ -140,18 +140,19 @@ function renderLastPurchase(){
   const k=doc.createElement('button');k.type='button';k.setAttribute('data-atk-last-undo','');b.append(doc.createElement('span'),k);anchor.before(b)}
  // Which purchase this panel is (Work 7th, WebKit): A's late answer can never redraw it as A.
  b.dataset.atkLastFor=String(lastPurchase.seq);
- const e=elapsed(lastPurchase.at),min=Math.max(1,Math.round(e/60000));
+ // 第61回 (Muse P3): right after a purchase it said 「約1分前」; under a minute it now says 「たった今」.
+ const e=elapsed(lastPurchase.at),min=Math.max(1,Math.round(e/60000)),ago=e<60000?'たった今':'約'+min+'分前';
  const label=b.querySelector('span'),k=b.querySelector('[data-atk-last-undo]');
  // 第41回 (WebKit CI): write a text only when it changes. Assigning textContent replaces the text node even when the text
  // is the same, and WebKit does not deliver a click whose pressed node was removed: a redraw during a press lost the tap.
  const setText=(el,t)=>{if(el.textContent!==t)el.textContent=t};
- setText(label,'直前の「買った」：'+lastPurchase.label+'（約'+min+'分前・あと'+Math.max(1,Math.ceil((LAST_PURCHASE_MS-e)/60000))+'分取り消せます）');
+ setText(label,'直前の「買った」：'+lastPurchase.label+'（'+ago+'・あと'+Math.max(1,Math.ceil((LAST_PURCHASE_MS-e)/60000))+'分取り消せます）');
  if(k.disabled!==lastBusy)k.disabled=lastBusy;setText(k,lastBusy?'取り消し中…':'取り消す');
  let alert=b.querySelector('p[role="alert"]');
  if(lastPurchase.error){if(!alert){alert=doc.createElement('p');alert.setAttribute('role','alert');b.append(alert)}setText(alert,lastPurchase.error)}else alert?.remove();
  // Redraw at the deadline (and each minute for the label). Timers stall in the background, so
  // returning to the page also redraws (visibilitychange/pageshow below), and the start re-checks.
- if(!lastBusy)lastTimer=setTimeout(renderLastPurchase,Math.max(50,Math.min(60000,LAST_PURCHASE_MS-e)));
+ if(!lastBusy)lastTimer=setTimeout(renderLastPurchase,Math.max(50,Math.min(e<60000?60000-e:60000,LAST_PURCHASE_MS-e)));
 }
 // 第39回 / 第40回: the button is reused across redraws (第38回), so a click must be tied to the purchase it was PRESSED on.
 // Presses come from Pointer Events only (pointerId, pointerType). On touch, the compatibility mousedown/mouseup arrive
@@ -246,6 +247,22 @@ function applyConfirmedRepairs(){
 doc.addEventListener('atokore-household-updated',applyConfirmedRepairs);
 doc.addEventListener('visibilitychange',()=>{if(doc.visibilityState==='visible')applyConfirmedRepairs()});
 root.addEventListener?.('pageshow',()=>applyConfirmedRepairs());
+// 第61回 (Muse C-1): a fast double tap on 「✓ 買った」 must buy once. After the first tap the row leaves the list and the
+// undo bar / last-purchase panel or the next row's 「買った」 can land under the same finger, so the second tap undid the
+// purchase or bought another product (reproduced at 80/250/500 ms on L). For a short time after a purchase made by a
+// pointer, a pointer click on the SAME spot is not delivered. Only that spot and only pointer input: keyboard and
+// assistive-technology activations (detail 0) still undo at once, other places on the screen still work, and a
+// deliberate tap after the guard (buying the next row, or 元に戻す) works as before. The guard is longer than the 500 ms
+// double tap Muse measured, short enough not to feel like a lock.
+const TAP_GUARD_MS=800,TAP_GUARD_PX=48;
+let tapNow=null,tapGuard=null;
+root.addEventListener?.('click',e=>{
+ if(e.detail>0&&tapGuard&&Date.now()<tapGuard.until&&Math.hypot(e.clientX-tapGuard.x,e.clientY-tapGuard.y)<=TAP_GUARD_PX){
+  e.preventDefault();e.stopImmediatePropagation();tapNow=null;return;
+ }
+ tapNow=e.detail>0?{x:e.clientX,y:e.clientY,t:Date.now()}:null;
+},true);
+function guardSameSpot(){if(tapNow&&Date.now()-tapNow.t<1000)tapGuard={x:tapNow.x,y:tapNow.y,until:Date.now()+TAP_GUARD_MS}}
 function offerUndo(label,run){
  clearUndo();root.AtokoreNotices.hide();undo=run;
  const node=doc.createElement('div');node.id='atkUndoBar';node.className='atk-undo-bar';
@@ -280,6 +297,7 @@ for(const name of ['buyOneToStockV125H','bought']){
   const before=snapshot(),result=original.apply(this,args),after=snapshot();
   const removed=before.buys.filter(x=>!after.buys.some(y=>String(y.id)===String(x.id)));
   if(!removed.length)return result;
+  guardSameSpot();
   // Rows that did not exist before were created by this purchase; undo removes them entirely.
   const changes=after.items.flatMap(b=>{const a=before.items.find(x=>String(x.id)===String(b.id));const delta=Number(b.qty)-(Number(a?.qty)||0);
    const e=addedEntries(a,b),track=e.length?{entries:e}:{};

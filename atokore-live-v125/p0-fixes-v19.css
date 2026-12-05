@@ -61,6 +61,13 @@ body .atk-edit-form{clear:both;padding-top:4px}
 #atkSafetyBanner .atk-safety-action{flex:1 0 auto;min-height:44px;padding:0 14px;border:1.5px solid currentColor;border-radius:10px;background:#fff;color:inherit;font:inherit;font-weight:800}
 #atkSafetyBanner .atk-safety-action[hidden]{display:none}
 
+/* 第61回 (Muse B-1): the save-stopped warning sits in the page flow at the top of the content (pushes, never covers). */
+.atk-save-stopped{margin:10px 12px 4px;padding:12px 14px;border-radius:14px;background:#FFF1EE;color:#8A2F22;border:1.5px solid #E7B5A9;font-size:13px;line-height:1.55;font-weight:700;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.atk-save-stopped[hidden]{display:none}
+.atk-save-stopped-text{flex:1 1 12em;margin:0;min-width:0;overflow-wrap:anywhere}
+.atk-save-stopped-action{flex:1 0 auto;min-height:44px;padding:0 14px;border:1.5px solid currentColor;border-radius:10px;background:#fff;color:inherit;font:inherit;font-weight:800}
+.atk-save-state{margin:4px 0 8px;font-size:12px;color:#5B6472;font-weight:700}
+
 /* 5) Backup card and sheet */
 .atk-backup-card{width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer}
 .atk-backup-card .grow{display:flex;flex-direction:column}

@@ -1,0 +1,76 @@
+// 第61回 Muse C-1: a fast double tap on 「✓ 買った」 by real coordinates must purchase exactly once — the second tap
+// must neither undo the purchase (undo control appearing under the finger) nor buy the next row that slides up.
+const { test, expect } = require('@playwright/test');
+const { open, go, stored, baseState, KEY } = require('./helpers.cjs');
+const WIDTHS = [320, 375, 393, 430], GAPS = [80, 250, 500];
+const BUNDLE = !!process.env.E2E_BUNDLE;
+function state() { const s = baseState();
+  s.buys = [{ id: 20, name: '牛乳', qty: 1, unit: '本', stockId: 1 }, { id: 21, name: 'パンパース さらさらケア おむつ テープ M', qty: 1, unit: '袋', stockId: 2 },
+    { id: 22, name: '卵', qty: 1, unit: '個', stockId: 3 }, { id: 23, name: 'おしりふき詰替', qty: 1, unit: 'パック' }]; return s; }
+async function snap(page) { const s = await stored(page); return { buys: s.buys.map(b => b.id).sort(), qty: Object.fromEntries(s.items.map(i => [i.id, i.qty])), n: s.items.length }; }
+for (const width of WIDTHS) for (const gap of GAPS) for (const mode of ['touch', 'mouse']) for (const zone of ['undo-zone', 'middle'])
+  test(`C-1 double ${mode} ${gap}ms at ${width}px (${zone}) buys exactly once`, async ({ browser }, info) => {
+    const ctx = await browser.newContext({ ...info.project.use, hasTouch: true, isMobile: true, viewport: { width, height: 700 } });
+    const page = await ctx.newPage();
+    try {
+      await open(page, { [KEY]: state() }); await go(page, 'buy');
+      for (const row of [20]) {   // one double tap per page: the bar it leaves would cover a second row in the same zone
+        const btn = page.locator(`#buyList [data-buy-id="${row}"] .stableBuyStock`);
+        // Place the button where the undo bar appears (bottom, above the nav) or mid-screen; pad the page so either fits.
+        await page.evaluate(([sel, zone]) => { const el = document.querySelector(sel); document.body.style.paddingBottom = '900px'; document.body.style.paddingTop = '0';
+          const r = el.getBoundingClientRect(); const target = zone === 'middle' ? innerHeight / 2 : innerHeight - 94 - 26; scrollBy(0, r.top + r.height / 2 - target); }, [`#buyList [data-buy-id="${row}"] .stableBuyStock`, zone]);
+        await page.waitForTimeout(100);
+        const b = await btn.boundingBox(); const x = b.x + b.width / 2, y = b.y + b.height / 2;
+        const before = await snap(page);
+        const tap = async () => { if (mode === 'touch') await page.touchscreen.tap(x, y); else await page.mouse.click(x, y); };
+        await tap(); await page.waitForTimeout(gap); const hit = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.id || '') + '|' + (e.className || '') + '|' + (e.textContent || '').trim().slice(0, 20) : null; }, [x, y]); await tap();
+        await page.waitForTimeout(400);
+        const after = await snap(page);
+        const removed = before.buys.filter(id => !after.buys.includes(id));
+        const changed = Object.keys(after.qty).filter(k => after.qty[k] !== before.qty[k]).length + (after.n - before.n);
+        console.log(JSON.stringify({ width, gap, mode, zone, row, y: Math.round(y), secondTapHit: hit, removed, stockChanges: changed, bundle: BUNDLE }));
+        expect(removed, 'exactly the tapped row is bought (second tap hit ' + hit + ')').toEqual([row]);
+        expect(changed).toBe(1);
+        // Undo stays available and intuitive after the burst: a deliberate tap on 元に戻す later still works.
+        await expect(page.locator('#atkUndoBar')).toBeVisible();
+        // A person reads the next product name before buying it: deliberate taps come after the short guard.
+        await page.waitForTimeout(1500);
+      }
+      expect(page.__errors).toEqual([]);
+    } finally { await ctx.close(); }
+  });
+
+// Kept behaviour: deliberate actions right after the guard (a person, not a bounce) still work at the same spot.
+for (const width of [320, 393])
+  test(`C-1 kept: deliberate undo and next purchase at the same spot after the guard (${width}px)`, async ({ browser }, info) => {
+    const ctx = await browser.newContext({ ...info.project.use, hasTouch: true, isMobile: true, viewport: { width, height: 700 } });
+    const page = await ctx.newPage();
+    try {
+      await open(page, { [KEY]: state() }); await go(page, 'buy');
+      const btn = page.locator('#buyList [data-buy-id="20"] .stableBuyStock');
+      await page.evaluate(() => { document.body.style.paddingBottom = '900px'; const r = document.querySelector('#buyList [data-buy-id="20"] .stableBuyStock').getBoundingClientRect(); scrollBy(0, r.top + r.height / 2 - innerHeight / 2); });
+      await page.waitForTimeout(100); const b = await btn.boundingBox(); const x = b.x + b.width / 2, y = b.y + b.height / 2;
+      await page.touchscreen.tap(x, y); await expect(page.locator('#atkUndoBar')).toBeVisible();
+      expect((await snap(page)).buys).toEqual([21, 22, 23]);
+      await page.waitForTimeout(1000);
+      // The next row now under the finger is bought by a deliberate tap.
+      // (If the finger now rests on another row's 買った button that tap buys it; otherwise the next row's button is tapped
+      // where it now is. Either way it is a deliberate tap after the guard and must buy exactly that row.)
+      let under = await page.evaluate(([x, y]) => { const b = document.elementFromPoint(x, y)?.closest('.stableBuyStock'); return b?.closest('[data-buy-id]')?.dataset.buyId || null; }, [x, y]);
+      let tx = x, ty = y;
+      if (!under) { under = '21'; const n = await page.locator('#buyList [data-buy-id="21"] .stableBuyStock').boundingBox(); tx = n.x + n.width / 2; ty = n.y + n.height / 2; }
+      await page.touchscreen.tap(tx, ty);
+      await expect.poll(async () => (await snap(page)).buys).toEqual([21, 22, 23].filter(id => String(id) !== under));
+      // Undo by tap and by keyboard still act at once.
+      await page.waitForTimeout(1000);
+      const before = (await snap(page)).buys.length;
+      const u = await page.getByRole('button', { name: '元に戻す', exact: true }).boundingBox();
+      await page.touchscreen.tap(u.x + u.width / 2, u.y + u.height / 2);
+      await expect.poll(async () => (await snap(page)).buys.length).toBe(before + 1);
+      await page.locator('#buyList [data-buy-id="23"] .stableBuyStock').focus(); await page.keyboard.press('Enter');
+      await expect(page.getByRole('button', { name: '元に戻す', exact: true })).toBeVisible();
+      await page.getByRole('button', { name: '元に戻す', exact: true }).focus(); await page.keyboard.press('Enter');
+      await expect.poll(async () => (await snap(page)).buys.includes(23)).toBe(true);
+      expect(page.__errors).toEqual([]);
+    } finally { await ctx.close(); }
+  });

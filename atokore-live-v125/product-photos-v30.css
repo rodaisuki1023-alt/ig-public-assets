@@ -16,3 +16,11 @@ body.atk-v17 .atk-photo-editor button:disabled{opacity:.5}
 body.atk-v17 .atk-photo-status{font-size:13px;line-height:1.5;color:#845143;min-height:20px}
 body.atk-v17 .atk-photo-note{font-size:11px;line-height:1.6;color:#78695F}
 body.atk-v17 .atk-photo-editor [hidden]{display:none!important}
+
+/* 第61回 (Muse C-2): full-screen view of a device photo. */
+.atk-photo-zoom{min-height:44px;padding:0 14px;border:1.5px solid #c9b3a7;border-radius:12px;background:#fff;color:#5a4037;font:inherit;font-weight:800}
+.atk-detail-photo{cursor:zoom-in}
+.atk-photo-viewer{position:fixed;inset:0;z-index:2000;background:#1b1412f2;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) 12px calc(12px + env(safe-area-inset-bottom,0px))}
+.atk-photo-viewer-img{flex:1 1 auto;min-height:0;width:100%;object-fit:contain;touch-action:pinch-zoom}
+.atk-photo-viewer-close{align-self:flex-end;min-height:48px;min-width:96px;padding:0 18px;border:0;border-radius:14px;background:#fff;color:#3d2a24;font:inherit;font-weight:850}
+.atk-photo-viewer-bottom{align-self:stretch}

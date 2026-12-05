@@ -237,6 +237,92 @@ async function refreshFromOther(){
  setTimeout(()=>{try{root.render?.()}catch(_){}} ,0);
 }
 
+// ---- whole-state restore and its undo (第61回, Work High/Medium) ----------------------------------------------
+// A file restore and "復元前に戻す" are ONE readwrite transaction over state/applied/log. In that transaction:
+//  - the committed revision must still be the one the person confirmed (ifRev); otherwise nothing is written
+//    (another tab or this one saved meanwhile: the person is asked to try again, nothing is overwritten);
+//  - the operation id must not be in `applied` yet (a retried or replayed request is never applied twice);
+//  - no earlier restore may still be finishing (`post`, see below);
+//  - the new state, the applied id, the log entry, the UNDO COPY (state key 'undo') and the work left to do
+//    after the commit (state key 'post') are written together. The undo copy is the committed state read
+//    INSIDE the transaction, so it holds every update other tabs committed before it.
+// IndexedDB commits all of these writes or none (transaction lifecycle), so there is exactly one authoritative
+// committed state: the previous undo copy is replaced only by a commit, never before it, and a failure needs no
+// write-back. The display cache in localStorage is written only after `oncomplete` and is never authoritative
+// (init rewrites it from the committed state). Photos and the change history live in other stores, so they are
+// NOT claimed to be in this transaction: photos are staged before it (product-photos-v30.js) and the `post`
+// record makes their activation and the history write a roll-forward that runs after the commit and again at
+// every start until it is done (each step is idempotent).
+function wholeTx(kind,{opId,data,ifRev,undoId,undo,post}){
+ return new Promise((resolve,reject)=>{
+  let tx;try{tx=db.transaction(['state','applied','log'],'readwrite')}catch(e){reject(e);return}
+  const st=tx.objectStore('state'),ap=tx.objectStore('applied'),lg=tx.objectStore('log');
+  let result=null,refusal=null;
+  const refuse=code=>{refusal=code;try{tx.abort()}catch(_){}};
+  const gm=st.get('main'),gu=st.get('undo'),gp=st.get('post'),ga=ap.get(opId);
+  // Requests of one transaction complete in the order they were made: all four are known here.
+  ga.onsuccess=()=>{
+   const cur=gm.result,prior=gu.result,unfinished=gp.result;
+   if(ga.result!==undefined){result={already:true,rev:cur?cur.rev:null,data:cur?cur.data:null};return}
+   if(!cur||!valid(cur.data))return refuse('no-state');
+   if(unfinished)return refuse('post-pending');
+   if(cur.rev!==ifRev)return refuse('conflict');
+   if(kind==='undo'&&(!prior||prior.opId!==undoId||!valid(prior.data)))return refuse('no-undo');
+   const rev=cur.rev+1,next=kind==='restore'?strip(clone(data)):clone(prior.data);
+   st.put({rev,data:next},'main');
+   ap.put(rev,opId);
+   lg.put({rev,ops:[],whole:kind,op:opId},rev);
+   if(rev>LOG_KEEP)lg.delete(IDBKeyRange.upperBound(rev-LOG_KEEP));
+   if(kind==='restore')st.put({...undo,opId,fromRev:cur.rev,toRev:rev,data:clone(cur.data)},'undo');
+   else st.delete('undo');                         // one-shot: an undo can never be applied twice
+   const p=kind==='restore'?{...post,kind,opId,rev,at:Date.now()}
+    :{kind,opId,rev,at:Date.now(),undoOf:prior.opId,photos:prior.photos==='none'?'none':'undo',...(prior.historyCaptured?{history:prior.history??null}:{})};
+   st.put(p,'post');
+   result={rev,data:next,post:p};
+  };
+  tx.oncomplete=()=>resolve(result);
+  tx.onabort=tx.onerror=()=>{const e=Error(refusal||'idb whole-state commit');e.code=refusal||'abort';e.cause=tx.error||null;reject(e)};
+ });
+}
+async function prepareWhole(){
+ if(!active)throw Object.assign(Error('journal inactive'),{code:'inactive'});
+ if(!initialized)await ready;
+ if(!db)throw Object.assign(Error('journal not open'),{code:'inactive'});
+ await flush();
+ if(failed)throw Object.assign(Error('journal failed'),{code:'failed'});
+ if(pending.length)throw Object.assign(Error('pending'),{code:'pending'});
+}
+// Revision the person confirms against: everything of this tab is committed first.
+async function wholeRev(){await prepareWhole();return committed?committed.rev:null}
+async function adoptWhole(res){
+ if(res.already){const cur=await readCommitted();if(cur)committed=cur}
+ else committed={rev:res.rev,data:res.data};
+ base=clone(replayView());assignMemory(base);
+ writeCache(base);                                  // display copy only; a failure is logged, init rewrites it
+ try{channel?.postMessage({rev:committed.rev,tab:TAB})}catch(_){}
+ for(const f of listeners)try{f({own:true,rev:committed.rev,whole:true})}catch(_){}
+ return res;
+}
+async function restoreWhole(req){await prepareWhole();return adoptWhole(await wholeTx('restore',req))}
+async function undoWhole(req){await prepareWhole();return adoptWhole(await wholeTx('undo',req))}
+function metaTx(mode,work){
+ return new Promise((resolve,reject)=>{
+  if(!db){reject(Object.assign(Error('journal not open'),{code:'inactive'}));return}
+  let tx;try{tx=db.transaction(['state'],mode)}catch(e){reject(e);return}
+  let out=null;work(tx.objectStore('state'),v=>{out=v});
+  tx.oncomplete=()=>resolve(out);tx.onabort=tx.onerror=()=>reject(tx.error||Error('idb meta'));
+ });
+}
+/** The undo copy and the unfinished post-commit work, as committed. */
+async function readWholeMeta(){
+ if(active&&!initialized)await ready;
+ return metaTx('readonly',(st,done)=>{const u=st.get('undo'),p=st.get('post'),m=st.get('main');m.onsuccess=()=>done({undo:u.result||null,post:p.result||null,rev:m.result?m.result.rev:null})});
+}
+/** The post-commit work of `opId` is done: removed only while it is still that record. */
+function finishPost(opId){return metaTx('readwrite',(st,done)=>{const g=st.get('post');g.onsuccess=()=>{if(g.result&&g.result.opId===opId){st.delete('post');done(true)}else done(false)}})}
+/** One-time import of an older version's undo copy (localStorage) when no undo copy is committed yet. */
+function importUndo(record){return metaTx('readwrite',(st,done)=>{const g=st.get('undo'),p=st.get('post');p.onsuccess=()=>{if(g.result||p.result||!valid(record?.data)){done(false);return}st.put(clone(record),'undo');done(true)}})}
+
 // ---- public: used by data-safety save() and the family sync ------------------------------------------
 /** A save of this tab: record the change as operations (durable now), commit soon. false = not saved. */
 function capture(current){
@@ -395,6 +481,7 @@ root.AtokoreJournal=Object.freeze({
  committedData:()=>committed?clone(committed.data):null,
  readStored:async()=>{if(!db)return null;const c=await readCommitted();return c?clone(c.data):null},
  pendingCount:()=>pending.length,
+ restoreWhole,undoWhole,wholeRev,readWholeMeta,finishPost,importUndo,
  isLeader:()=>leader,leaderReady:()=>leaderReady,
  onChange:f=>{listeners.add(f);return()=>listeners.delete(f)},
  _diffOps:diffOps,_applyAll:applyAll,_writingCache:()=>writingCache,tab:TAB,

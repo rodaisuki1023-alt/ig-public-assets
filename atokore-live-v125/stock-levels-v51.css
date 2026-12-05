@@ -283,3 +283,24 @@ body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-sp
  body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList [data-stock-id][data-stock-id] > .atk-lv.atk-lv-row{margin-left:0!important;order:1!important}
  body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .qty{margin-left:auto!important}
 }
+
+/* 第61回 (Muse B-2): at 200% text (320–430 px) the bottom-nav labels overlapped or were cut, a view button's label was
+   cut, and stock names in the compact views were cut with "…". Nothing is made smaller: labels and names wrap instead,
+   and the page's bottom space follows the real height of the navigation (display.js sets --atk-nav-h). Colours, cards
+   and the arrangement stay as they are; at normal text everything still fits on one line as before. */
+.app{padding-bottom:calc(var(--atk-nav-h,86px) + 12px)!important}
+/* baby-focus-v17 forces nowrap with body.atk-v17 .tabs .tab:not([data-p="add"]) (!important), so this needs a stronger selector. */
+html body .tabs .tab.tab,html body .tabs .tab.tab:not([data-p="add"]){white-space:normal!important;overflow-wrap:anywhere;text-align:center;line-height:1.15!important}
+#pg-stock .atk-stock-view button{white-space:normal;overflow-wrap:anywhere}
+.atk-row-cat{white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+html.atk-large-text body #pg-stock.atk-stock-list-mode #stockList [data-stock-id].atk-row-compact .name,
+html.atk-large-text body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name,
+html.atk-large-text body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-split .atk-nm-head{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;display:block!important;-webkit-line-clamp:unset!important;height:auto!important}
+html.atk-large-text body.atk-v17 #stockList .bf-stock-card .name{display:block!important;-webkit-line-clamp:unset!important;overflow:visible!important}
+.atk-text-probe{position:absolute;left:-9999px;top:0;font-size:16px;line-height:1;pointer-events:none}
+@supports (font:-apple-system-body){.atk-text-probe{font:-apple-system-body}}
+/* 第61回 (Muse C-3): unregistered consumables in the packing check, with their own add buttons. */
+.atk-pack-unreg{margin:8px 0;padding:8px;border-radius:12px;background:#FBF7F5}
+.atk-pack-unreg ul{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:6px}
+.atk-pack-unreg li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.atk-pack-unreg li .atk-pack-cand-name{flex:1 1 8em;min-width:0;overflow-wrap:anywhere}
