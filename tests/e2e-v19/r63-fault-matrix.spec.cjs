@@ -181,14 +181,22 @@ test('quota while the photos are moved in: the commit stays, the post-commit wor
   expect(after.undoData).toEqual(before.committed); expect(after.aside.map(([, v]) => v)).toEqual([SEED]); expect(after.undoOp).toBe(cut.post.opId);
 });
 
+// 第65回: WebKit has no CDP. There the forced end is the tab closed at once without its unload handlers (as in
+// r65-history-photo); a renderer SIGKILL needs Chromium's process ids and is not run in WebKit.
+async function forcedEnd(page, context, browserName) {
+  if (browserName !== 'chromium') return page.close({ runBeforeUnload: false });
+  const crashed = page.waitForEvent('crash');
+  void (await context.newCDPSession(page)).send('Page.crash').catch(() => {});
+  await crashed;
+}
+
 for (const kill of [false, true])
-  test('crash after the commit, before the photos are moved in' + (kill ? ' (renderer SIGKILL)' : ' (Page.crash)') + ': the next start completes the same restore once', async ({ page, context }) => {
+  test('crash after the commit, before the photos are moved in' + (kill ? ' (renderer SIGKILL)' : ' (Page.crash)') + ': the next start completes the same restore once', async ({ page, context, browserName }) => {
+    test.skip(kill && browserName !== 'chromium', 'renderer process ids exist only in Chromium (CDP)');
     const before = await begin(page);
     const op = await committedAndPaused(page);
-    const crashed = page.waitForEvent('crash');
-    if (kill) { const procs = (await (await context.browser().newBrowserCDPSession()).send('SystemInfo.getProcessInfo')).processInfo.filter(p => p.type === 'renderer'); for (const p of procs) process.kill(p.id, 'SIGKILL'); }
-    else void (await context.newCDPSession(page)).send('Page.crash').catch(() => {});
-    await crashed;
+    if (kill) { const crashed = page.waitForEvent('crash'); const procs = (await (await context.browser().newBrowserCDPSession()).send('SystemInfo.getProcessInfo')).processInfo.filter(p => p.type === 'renderer'); for (const p of procs) process.kill(p.id, 'SIGKILL'); await crashed; }
+    else await forcedEnd(page, context, browserName);
     const c = await context.newPage(); await tab(c, null); await settled(c);
     const after = await snap(c); evidence('crash after commit' + (kill ? ' SIGKILL' : ''), before, after);
     expect(after).toMatchObject({ committed: dataA, rev: before.rev + 1, post: null, history: HISTORY_A, live: { [EGG_KEY]: A_BYTES }, staged: [], state: 'saved' });
@@ -198,13 +206,13 @@ for (const kill of [false, true])
     expect(await snap(c)).toMatchObject({ rev: before.rev + 1, post: null, live: { [EGG_KEY]: A_BYTES } });
   });
 
-test('migration: a restore left pending by the previous version (manifest without v, no generation marks) is completed by this version', async ({ page, context }) => {
+test('migration: a restore left pending by the previous version (manifest without v, no generation marks) is completed by this version', async ({ page, context, browserName }) => {
   const before = await begin(page);
   await committedAndPaused(page);
   // As a055ecb wrote it: no `v` in the manifest, no 'r63:gen' in the photo store, no history generation.
   await photoStore(page, rows => rows.filter(([k]) => k.startsWith(STAGE) && !k.slice(STAGE.length).includes(':')).map(([k, v]) => [k, { n: v.n, at: v.at }]).concat(rows.filter(([k]) => k === 'r63:gen').map(([k]) => [k, null, true])));
   await page.evaluate(k => localStorage.removeItem(k + ':gen'), 'atokorePreviewHistoryV19');
-  void (await context.newCDPSession(page)).send('Page.crash').catch(() => {}); await page.waitForEvent('crash');
+  await forcedEnd(page, context, browserName);
   const c = await context.newPage(); await tab(c, null); await settled(c);
   const after = await snap(c); evidence('migration pending post', before, after);
   expect(after).toMatchObject({ committed: dataA, rev: before.rev + 1, post: null, history: HISTORY_A, live: { [EGG_KEY]: A_BYTES }, staged: [], state: 'saved' });

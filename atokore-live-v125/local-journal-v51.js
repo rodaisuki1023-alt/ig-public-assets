@@ -278,7 +278,9 @@ function wholeTx(kind,{opId,data,ifRev,undoId,undo,post}){
    if(kind==='restore')st.put({...undo,opId,fromRev:cur.rev,toRev:rev,data:clone(cur.data)},'undo');
    else st.delete('undo');                         // one-shot: an undo can never be applied twice
    const p=kind==='restore'?{...post,kind,opId,rev,at:Date.now()}
-    :{kind,opId,rev,at:Date.now(),undoOf:prior.opId,photos:prior.photos==='none'?'none':'undo',...(prior.historyCaptured?{history:prior.history??null}:{})};
+    :{kind,opId,rev,at:Date.now(),undoOf:prior.opId,photos:prior.photos==='none'?'none':'undo',...(prior.historyCaptured?{history:prior.history??null}:{}),
+      // 第65回 (H64-1): the history this undo saw, so entries added after it are kept by its history step.
+      ...(post&&Array.isArray(post.historyBase)?{historyBase:post.historyBase.slice(0,200).map(String)}:{})};
    st.put(p,'post');
    result={rev,data:next,post:p};
   };

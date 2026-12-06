@@ -283,10 +283,14 @@ test('undo pressed twice (two tabs): the state before is restored once; the seco
   expect(after.photos.filter(([k]) => k.startsWith('['))).toEqual(before.photos.filter(([k]) => k.startsWith('[')));
 });
 
-test('offline: restore and its undo need no network; restart keeps the committed result', async ({ page, context }) => {
+test('offline: restore and its undo need no network; restart keeps the committed result', async ({ page, context, browserName }) => {
   const before = await begin(page);
-  await context.setOffline(true);
-  await pick(page); await appConfirm(page, true);
+  // 第65回: Playwright's WebKit cannot read a chosen file while the context is offline (File.text() fails with
+  // "The I/O read operation failed." even on a blank page; Chromium reads it). There the file is read first and
+  // everything after it - confirmation, commit, photos, history, restart - runs offline.
+  if (browserName === 'chromium') { await context.setOffline(true); await pick(page); }
+  else { await pick(page); await context.setOffline(true); }
+  await appConfirm(page, true);
   await expect(page.locator('#atkSafetyBanner')).toContainText('復元しました');
   await context.setOffline(false);
   await page.reload(); await ready(page);

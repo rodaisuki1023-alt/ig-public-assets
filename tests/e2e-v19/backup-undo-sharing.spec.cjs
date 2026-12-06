@@ -50,6 +50,10 @@ test('undo of an earlier local restore cannot replace a joined household on eith
 
 test('joining while the undo confirmation is open rechecks membership before changing data or photos', async ({ page }) => {
   await open(page, { [KEY]: baseState(), [KEY + 'BeforeRestore']: { at: 1, data: previous() } });
+  // 第65回: the older undo copy is imported into the journal at start (then its old key is removed). The sheet
+  // shows 「復元する前の状態に戻す」 from the journal, so it is opened once that import is done (WebKit was sometimes
+  // faster than the import: 2 of 20 runs, the same on 0087bda).
+  await page.waitForFunction(k => localStorage.getItem(k + 'BeforeRestore') === null, KEY);
   const before = await stored(page);
   // This test isolates the membership transition during the asynchronous confirmation.
   await page.evaluate(() => {
@@ -80,6 +84,10 @@ test('joining during file-restore confirmation cannot replace saved data or phot
       parsePhotos: () => [],
       countPhotos: async () => 0,
       replaceAll: () => { window.__testPhotoReplacements++; },
+      // 第65回 (H64-2): a restore needs the whole restore part of the photo module (otherwise it is refused before the
+      // confirmation, which this test is not about). Any call is counted as a photo change.
+      stageRestore: async () => { window.__testPhotoReplacements++; },
+      activateRestore: async () => { window.__testPhotoReplacements++; return 'done'; },
     };
     atkOpenBackup();
   });

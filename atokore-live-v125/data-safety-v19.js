@@ -129,11 +129,14 @@ async function exportBackup(status){
  try{history=JSON.parse(store?.getItem(HISTORY)||'[]')}catch(e){}
  const data=JSON.parse(JSON.stringify(current()));
  let photos=[],missing=0;
- try{if(photosApi()?.exportPhotos)({photos,missing}=await photosApi().exportPhotos(data.items))}catch(e){missing=-1}
+ // 第65回 (H64-2): without the photo module the photos cannot be read: said so, never a silent "0 photos".
+ const P=photosApi(),noModule=typeof P?.exportPhotos!=='function';
+ try{if(!noModule)({photos,missing}=await P.exportPhotos(data.items))}catch(e){missing=-1}
  if(!canExport())return;
  const body=JSON.stringify({app:'atokore',format:2,exportedAt:new Date().toISOString(),data,history,photos},null,1);
  const stamp=new Date().toISOString().slice(0,10).replace(/-/g,'');
  download(body,'atokore-backup-'+stamp+'.json','application/json');
+ if(noModule){banner('バックアップファイルを作成しました。ただし、写真の機能を読み込めなかったため、写真は含めていません。写真も保存するには、再読み込みしてから保存し直してください。','error');return}
  banner('バックアップファイルを作成しました（写真'+photos.length+'枚を含みます）。'+(missing?'写真'+(missing>0?missing+'枚':'の一部')+'は読み込めなかったため含めていません（通信を確認してもう一度保存してください）。':'')+'「ファイル」アプリなど安全な場所に保存してください。',missing?'error':'info');
 }
 
@@ -267,6 +270,85 @@ function withLock(name,fn){
  let req;try{req=locks.request(name,{mode:'exclusive'},()=>{started=true;return fn()})}catch(e){return local()}
  return Promise.resolve(req).catch(e=>{if(started)throw e;root.console?.error?.('あとこれ: Web Locks を使えません',e);return local()});
 }
+// ---- 第65回 (統括 H64-1): the history and its generation mark are two localStorage keys, never written together ----
+// A write refused or cut between them used to leave the history written and the mark not; a later retry then wrote
+// the restore's history again over what the person had added since. localStorage has no transaction over two keys,
+// so the write is made safe to repeat instead:
+//  1. the history written is MERGED: entries the person added after the commit (not in the history the commit saw,
+//     `historyBase`; for a record of an older version: dated at or after the commit) stay on top of the restored
+//     history. A retry computes the same result, so nothing the person added is ever dropped;
+//  2. before writing, the mark records the intent: this record's revision and fingerprints of the history before and
+//     after the write. A retry that finds the intent of the same record decides from the history itself whether the
+//     write already happened (historyWritten) and then never writes it again, also when the person cleared or changed
+//     the history since. A refused write takes its intent back at once;
+//  3. after writing, the mark is the plain revision (as 第63回 wrote it): written, never again.
+// A newer mark than the record (a later restore or undo) still wins (H62-2). The ordinary history updates
+// (history.js) need no part in this: whenever they happen, they are kept by 1 and 2.
+const historyKey=e=>e&&(typeof e.id==='number'||typeof e.id==='string')?'i:'+String(e.id):'j:'+JSON.stringify(e);
+function historyList(raw){try{const a=JSON.parse(raw);return Array.isArray(a)?a:null}catch(e){return null}}
+function historyKeys(raw){return (historyList(raw)||[]).slice(0,200).map(historyKey)}
+function fingerprint(raw){
+ if(raw===null||raw===undefined)return '-';
+ const t=String(raw);let a=0x811c9dc5,b=0x9747b28c;
+ for(let i=0;i<t.length;i++){const c=t.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,2246822507)}
+ return t.length.toString(36)+'.'+(a>>>0).toString(36)+'.'+(b>>>0).toString(36);
+}
+function readHistoryGen(store){
+ const raw=store.getItem(HISTORY_GEN);
+ if(raw===null)return {rev:0};
+ if(/^\d+$/.test(raw))return {rev:Number(raw)};
+ try{const g=JSON.parse(raw);if(g&&Number.isSafeInteger(g.rev))return {rev:g.rev,intent:true,before:g.b,after:g.a}}catch(e){}
+ return {rev:0};
+}
+function mergedHistory(post,currentRaw){
+ const restored=post.history===null?[]:historyList(post.history);
+ if(!restored)return post.history;                     // not a list (older data): written as it is
+ const base=Array.isArray(post.historyBase)?new Set(post.historyBase):null,have=new Set(restored.map(historyKey));
+ const at=Number(post.at);
+ const keep=(historyList(currentRaw)||[]).filter(e=>e&&typeof e==='object'&&!have.has(historyKey(e))&&
+  (base?!base.has(historyKey(e)):Number.isFinite(at)&&Number(e.ts)>=at));
+ if(!keep.length)return post.history;
+ return JSON.stringify(keep.concat(restored).slice(0,200));
+}
+// Whether the write of `post`'s history (its intent is recorded) already happened, read from the history itself:
+//  - unchanged since the intent (fingerprint before): not written;
+//  - exactly the history the write produces (fingerprint after): written;
+//  - otherwise the person changed it. The write replaces the entries the commit saw that the restored history does not
+//    have (historyBase minus the restored ones): while any of them is still there, it was not written (a tab ended
+//    after the intent, before the write); once all are gone, it was (also when the person cleared it since).
+//    Without such entries (no base, or nothing to replace): written when every restored entry is there.
+function historyWritten(post,cur,gen){
+ const f=fingerprint(cur);
+ if(f===gen.before)return false;
+ if(f===gen.after)return true;
+ const restored=post.history===null?[]:historyList(post.history);
+ if(!restored)return true;                              // not a list (older data): never written twice
+ const now=new Set((historyList(cur)||[]).map(historyKey)),have=new Set(restored.map(historyKey));
+ const replaced=Array.isArray(post.historyBase)?post.historyBase.filter(k=>!have.has(k)):[];
+ if(replaced.length)return !replaced.some(k=>now.has(k));
+ return restored.length>0&&restored.every(e=>now.has(historyKey(e)));
+}
+function writeHistory(store,post){
+ if(!store)throw Error('no storage');
+ const rev=post.rev,has=Object.prototype.hasOwnProperty.call(post,'history');
+ const write=next=>{
+  if(next===null)store.removeItem(HISTORY);
+  else{store.setItem(HISTORY,next);if(store.getItem(HISTORY)!==next)throw Error('verify')}
+ };
+ if(!Number.isSafeInteger(rev)){if(has)write(mergedHistory(post,store.getItem(HISTORY)));return}
+ const gen=readHistoryGen(store);
+ if(gen.rev>rev||(gen.rev===rev&&!gen.intent))return;  // a newer record wrote, or this one is written
+ const cur=store.getItem(HISTORY);
+ const written=gen.rev===rev&&gen.intent&&historyWritten(post,cur,gen);
+ if(has&&!written){
+  const next=mergedHistory(post,cur),mark=store.getItem(HISTORY_GEN);
+  store.setItem(HISTORY_GEN,JSON.stringify({rev,b:fingerprint(cur),a:fingerprint(next)}));
+  // A refused history write takes its intent back at once, so a later change by the person is never read as "written".
+  try{write(next)}
+  catch(e){try{if(mark===null)store.removeItem(HISTORY_GEN);else store.setItem(HISTORY_GEN,mark)}catch(_){try{store.removeItem(HISTORY_GEN)}catch(__){}}throw e}
+ }
+ store.setItem(HISTORY_GEN,String(rev));
+}
 let acceptMissingFor=null;
 async function rollForward(){return withLock(POST_LOCK,rollForwardLocked)}
 async function rollForwardLocked(){
@@ -299,19 +381,7 @@ async function rollForwardLocked(){
  // a record's history is written at most once: a record whose revision is not newer than HISTORY_GEN is already
  // written (or older), so a retry, a delayed worker or the later photo-missing finish never overwrites what the person
  // changed in the history since. Written BEFORE a photo-missing stop, so the committed history is never held back.
- {
-  const store=storage();
-  try{
-   const gen=Number(store.getItem(HISTORY_GEN))||0;
-   if(!(Number.isSafeInteger(post.rev)&&gen>=post.rev)){
-    if(Object.prototype.hasOwnProperty.call(post,'history')){
-     if(post.history===null)store.removeItem(HISTORY);
-     else{store.setItem(HISTORY,post.history);if(store.getItem(HISTORY)!==post.history)throw Error('verify')}
-    }
-    if(Number.isSafeInteger(post.rev))store.setItem(HISTORY_GEN,String(post.rev));
-   }
-  }catch(e){historyProblem=true;root.console?.error?.('あとこれ: 復元した変更履歴の保存',e)}
- }
+ try{writeHistory(storage(),post)}catch(e){historyProblem=true;root.console?.error?.('あとこれ: 復元した変更履歴の保存',e)}
  if(outcome==='missing'){
   // The staged photos of this restore are gone. The post-commit work is NOT marked done: the record stays, the earlier
   // photos stay as they are, and the person decides (finishWithoutPhotos) — never silently.
@@ -377,6 +447,11 @@ async function cleanStages(){
  }
  return n;
 }
+// 第65回 (統括 H64-2): a restore needs the photo module. Without it (its script failed, is late or is gone) the photos of
+// the backup could not be staged, and the restore used to commit as if the backup had no photos and report it done.
+// The restore is now refused before anything is changed, and the one module seen at the start is used throughout.
+const photoRestoreApi=()=>{const p=photosApi();return p&&typeof p.parsePhotos==='function'&&typeof p.stageRestore==='function'&&typeof p.activateRestore==='function'?p:null};
+const PHOTO_MODULE_MISSING='写真の機能を読み込めていないため、復元を中止しました（何も変更していません）。写真を含めて正しく復元するため、ページを再読み込みしてから、もう一度お試しください。';
 async function applyRestore(parsed,ifRev){
  const store=storage();
  if(!restoreAllowed())return false;
@@ -384,23 +459,26 @@ async function applyRestore(parsed,ifRev){
  if(!j?.restoreWhole||!j.active?.()){banner(refusalMessage({code:'inactive'},'復元'),'error');return false}
  if(!Number.isSafeInteger(ifRev)){banner(refusalMessage({code:'pending'},'復元'),'error');return false}
  if(!store){banner('この端末では保存領域を使えないため復元できません。','error');return false}
+ const P=photoRestoreApi();
+ if(!P){banner(PHOTO_MODULE_MISSING,'error');return false}
  const op=uid();
  // The operation lock is held from before the photos are staged until the commit is decided (H62-1).
  const committed=await withLock(OP_LOCK+op,async()=>{
   wholeBusy=op;showState();
   try{
    let historyBefore=null;try{historyBefore=store.getItem(HISTORY)}catch(e){}
-   const photos=photosApi()?.parsePhotos?.(parsed.photos,parsed.state.items)||[];
+   const photos=P.parsePhotos(parsed.photos,parsed.state.items)||[];
    // 1) Photos first: a restore whose photos cannot be staged is refused before anything is changed.
-   try{await photosApi()?.stageRestore?.(op,photos)}
+   try{await P.stageRestore(op,photos)}
    catch(e){banner('写真を準備できなかったため、復元を中止しました'+NOT_CHANGED+'。端末の空き容量を確認してください。','error');await releaseStage(op,true).catch(()=>{});return false}
    // Sharing may have started while the photos were staged.
    if(!restoreAllowed()){await releaseStage(op,true).catch(()=>{});return false}
    // 2) The one commit: data + undo copy + post-commit work, or nothing.
    try{
+    let historyBase=[];try{historyBase=historyKeys(store.getItem(HISTORY))}catch(e){}
     await J().restoreWhole({opId:op,data:parsed.state,ifRev,
-     undo:{at:Date.now(),historyCaptured:true,history:historyBefore,photos:photosApi()?.stageRestore?'set-aside':'none'},
-     post:{photos:photosApi()?.activateRestore?'activate':'none',...(parsed.history?{history:JSON.stringify(parsed.history)}:{})}});
+     undo:{at:Date.now(),historyCaptured:true,history:historyBefore,photos:'set-aside'},
+     post:{photos:'activate',historyBase,...(parsed.history?{history:JSON.stringify(parsed.history)}:{})}});
    }catch(e){
     root.console?.error?.('あとこれ: 復元の確定',e);
     // Another restore is still being finished: finish it here too, so this tab shows its state (and, when its
@@ -437,7 +515,8 @@ async function undoRestoreConfirmed(saved,ifRev){
  if(!restoreAllowed())return false;
  const j=J(),op=uid();
  wholeBusy=op;showState();
- try{await j.undoWhole({opId:op,undoId:saved.opId,ifRev})}
+ let historyBase=[];try{historyBase=historyKeys(storage()?.getItem(HISTORY)??null)}catch(e){}
+ try{await j.undoWhole({opId:op,undoId:saved.opId,ifRev,post:{historyBase}})}
  catch(e){root.console?.error?.('あとこれ: 復元前に戻す',e);if(e&&e.code==='post-pending')rollForward().catch(err=>root.console?.error?.('あとこれ: 復元の仕上げ',err));banner(refusalMessage(e,'復元前に戻す操作'),'error');return false}
  finally{wholeBusy=null;showState()}
  try{root.render?.()}catch(e){}
@@ -566,8 +645,11 @@ function openBackup(from){
    // refused after the confirmation by restoreAllowed(), with the reason, exactly as before.
    let ifRev=null,revError=null;
    if(!journalInitializing()&&!recoveryRequired()&&!locked())try{ifRev=await root.AtokoreJournal?.wholeRev?.()}catch(e){revError=e}
-   const photos=photosApi()?.parsePhotos?.(parsed.photos,parsed.state.items)||[];
-   let nowPhotos=null;try{nowPhotos=await photosApi()?.countPhotos?.(counts.items)}catch(e){}
+   // 第65回 (H64-2): never asked to confirm a restore that would leave the photos out (shown as "0 photos").
+   const P=photoRestoreApi();
+   if(!P){status.textContent='写真の機能を読み込めていないため、復元できません（何も変更していません）。ページを再読み込みしてから、もう一度お試しください。';return}
+   const photos=P.parsePhotos(parsed.photos,parsed.state.items)||[];
+   let nowPhotos=null;try{nowPhotos=await P.countPhotos?.(counts.items)}catch(e){}
    const line=(label,a,b,u)=>label+'：現在 '+a+u+' → 復元後 '+b+u;
    const message=[
     'バックアップの作成日時：'+(parsed.createdAt?new Date(parsed.createdAt).toLocaleString('ja-JP'):'記録なし'),
