@@ -305,5 +305,21 @@ html.atk-large-text body.atk-v17 #stockList .bf-stock-card .name{display:block!i
 .atk-pack-unreg li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .atk-pack-unreg li .atk-pack-cand-name{flex:1 1 8em;min-width:0;overflow-wrap:anywhere}
 
-/* Keep the label inside the tab's flex box, including WebKit at enlarged text sizes. */
-html body .tabs .tab.tab > span:not([hidden]){min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:normal}
+/* Keep the label inside the tab's flex box, including WebKit at enlarged text sizes. WebKit sizes a centred flex
+   item by its min-content (overflow-wrap:anywhere does not shrink it there), so the span takes the tab's full
+   width and the label wraps inside it instead of running into the next tab. */
+html body .tabs .tab.tab > span:not([hidden]){width:100%;min-width:0;max-width:100%;flex-shrink:0;white-space:normal;overflow-wrap:anywhere;word-break:normal;line-break:anywhere}
+/* WebKit sizes the nav's grid row from the label's single-line height when the tab is a column flex box, so a
+   label that wraps at enlarged text spilled past the tab's bottom edge. Block layout lets the tab, the row and
+   the nav grow with the wrapped label; at normal text the icon and one-line label sit as before. */
+html body .tabs .tab.tab.tab{display:block!important}
+/* The nav is a flex row, not a grid: WebKit sizes a grid row from the tab's single-line label height, while a
+   flex row grows to the tallest tab at its real (wrapped) height. Five equal tabs either way. */
+html body nav.tabs{display:flex}
+html body nav.tabs .tab.tab{flex:1 1 0;min-width:0;align-self:flex-start}
+/* WebKit also sizes the flex row's height from the labels' single-line height, so at enlarged text the wrapped
+   two-line label needs the room the icon and padding take at normal size: smaller icon, tighter padding. */
+html.atk-large-text body nav.tabs .tab.tab{padding-top:2px!important;padding-bottom:2px!important}
+html.atk-large-text body nav.tabs .tab.tab > svg{width:18px;height:18px;margin-bottom:3px}
+html body .tabs .tab.tab > svg{display:block;margin:0 auto 5px}
+html body .tabs .tab.tab > span:not([hidden]){display:block;width:auto}
