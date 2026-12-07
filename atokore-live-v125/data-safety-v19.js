@@ -687,13 +687,13 @@ function openBackup(from){
    try{
     const snapshot=recoverySnapshot(storage());
     download(JSON.stringify(snapshot,null,1),'atokore-recovery-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'.json','application/json');
-    recoveryStatus.textContent='復旧調査用ファイルを作成しました。ファイルアプリで保存を確認してください。';
+    recoveryStatus.textContent='復旧調査用ファイルを作成しました。「ファイル」で保存を確認してください。';
    }catch(e){recoveryStatus.textContent='復旧調査用データを保存できませんでした。元のデータは変更していません。'}
    try{recoveryStatus.scrollIntoView({block:'nearest'})}catch(e){}
   });
   const where=el('p',{class:'atk-backup-note',text:'保存先：この端末の「ファイル」（ダウンロード）。中身：この端末に保存されている在庫と操作履歴などのデータ、保存待ちの変更の記録。写真は含みません。'});
   // 第61回 (Muse P3): the wording says what happened, what is safe, and what to do — in that order.
-  children.splice(2,0,el('h3',{class:'atk-recovery-title',id:'atkRecoveryTitle',text:'保存の確認が必要です'}),el('p',{class:'atk-backup-status',id:'atkRecoveryReason',text:stopped?'この端末に残っている変更の順番を確認できませんでした。データは消えていません。サイトデータを消したり、古いバックアップを復元したりせず、まず下のボタンで復旧調査用ファイルを保存してください。ファイルには在庫などの情報が含まれるため、端末内の安全な場所に保管し、不用意に共有しないでください（写真は含みません）。':'古い画面の操作履歴が確認に必要な場合は、下のボタンで保存してください。この端末の情報が含まれるため、安全な場所に保管してください。'}),where,recovery,recoveryStatus,el('h3',{class:'atk-backup-normal-title',text:stopped?'通常のバックアップ（いまは停止中）':'通常のバックアップ'}));
+  children.splice(2,0,el('h3',{class:'atk-recovery-title',id:'atkRecoveryTitle',text:'保存の確認が必要です'}),el('p',{class:'atk-backup-status',id:'atkRecoveryReason',text:stopped?'保存の順番を確認できません。データは消えていません。サイトデータを消したり古いバックアップを復元したりせず、まず下のファイルを保存してください。個人情報を含むため、共有せず安全な場所に保管してください。':'古い画面の操作履歴が確認に必要な場合は、下のボタンで保存してください。この端末の情報が含まれるため、安全な場所に保管してください。'}),where,recovery,recoveryStatus,el('h3',{class:'atk-backup-normal-title',text:stopped?'通常のバックアップ（いまは停止中）':'通常のバックアップ'}));
  }
  // 第59回 (UX P2): while the data is locked, choosing a file is refused before the picker opens, with the reason.
  if(locked()){pick.disabled=true;if(!status.textContent)status.textContent='保存を止めているため、いまは復元できません。先に元のデータをファイルに保存してください。'}
