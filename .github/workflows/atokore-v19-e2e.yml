@@ -143,7 +143,7 @@ jobs:
           python-version: '3.12'
       - name: Install test tools
         run: |
-          npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 jpeg-js@0.4.4
+          npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 jpeg-js@0.4.4 acorn@8.18.0
       - name: Text size across app screens
         run: npx playwright test -c tests/e2e-v19/playwright.config.cjs polish-v44.spec.cjs --grep 'text size changes'
       - name: Baby food age order in both views
@@ -204,6 +204,9 @@ jobs:
             tests/atokore-mobile-dom.test.cjs tests/atokore-distinct-icons.test.cjs tests/atokore-edit-after-add.test.cjs \
             tests/atokore-baby-focus-v17.test.cjs tests/atokore-add-clarity-v18.test.cjs \
             tests/atokore-storage-bootstrap-v19.test.cjs
+          # v51 tools/validation unit tests (also covered by the tools workflow glob, listed here so this job does not depend on its gate)
+          node --test tests/atokore-free-tools-v51.test.cjs tests/atokore-tools-outing-v51.test.cjs tests/atokore-tools-milk-siblings-v51.test.cjs tests/atokore-tools-public-build.test.cjs tests/atokore-tools-store-v51.test.cjs tests/atokore-validation-summary.test.cjs tests/atokore-validation-roster.test.cjs tests/atokore-validation-receipt-v51.test.cjs
+          node --test tests/atokore-backup-ux-r59.test.cjs tests/atokore-consumption-trial.test.cjs tests/atokore-history-gen-r65.test.cjs tests/atokore-journal-recovery-export.test.cjs tests/atokore-restore-failure-r59.test.cjs tests/atokore-packing-v50.test.cjs
       - name: Safe trial as shipped (built, served from another path, photo flow, no outside requests)
         run: |
           rm -rf /tmp/safe-trial && mkdir -p /tmp/safe-trial/some/other
@@ -216,7 +219,7 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, webkit]
-        part: [sharing, '1/4', '2/4', '3/4', '4/4', jst, legacy]
+        part: [sharing, '1/4', '2/4', '3/4', '4/4', jst, legacy, bundle]
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
       options: --shm-size=1gb
@@ -232,7 +235,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install browser test tools
-        run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 jpeg-js@0.4.4
+        run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 jpeg-js@0.4.4 acorn@8.18.0
       - name: Source browser regression
         env:
           BROWSER: ${{ matrix.browser }}
@@ -254,6 +257,11 @@ jobs:
               "${pw[@]}" r68-mixed-history.spec.cjs
               ;;
             sharing) "${pw[@]}" household-google-v40 household-sync-v37 ;;
+            bundle)
+              export E2E_BUNDLE=chunks E2E_BUNDLE_CSS=1
+              export E2E_ACORN="$(node -p 'require.resolve("acorn")')"
+              "${pw[@]}" bundle-pwa-v51.spec.cjs
+              ;;
             jst)
               specs=(date-boundary-v51.spec.cjs stock-levels-v51.spec.cjs)
               if [ "$BROWSER" = chromium ]; then specs+=(prep-sets-v51.spec.cjs); fi
@@ -288,7 +296,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install browser test tools
-        run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 jpeg-js@0.4.4
+        run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 jpeg-js@0.4.4 acorn@8.18.0
       - name: WebKit repeated Work reproductions
         env:
           PART: ${{ matrix.part }}
