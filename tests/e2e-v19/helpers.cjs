@@ -19,9 +19,10 @@ async function open(page, entries, options = {}) {
   // Internal OCR tests stay available; ordinary/public browsing defaults to disabled.
   await page.addInitScript(flag => { window.ATOKORE_RECEIPT_EXPERIMENTAL = flag; }, options.receiptExperimental !== false);
   page.__dialogs = [];
+  page.__dialogTypes = [];
   // beforeunload is accepted (= the user chooses to leave): dismissing it cancels the navigation,
   // which hangs reload() in Chromium and errors in WebKit when a save is still committing.
-  page.on('dialog', d => { page.__dialogs.push(d.message()); d.type() === 'confirm' || d.type() === 'beforeunload' ? d.accept() : d.dismiss(); });
+  page.on('dialog', d => { page.__dialogs.push(d.message()); page.__dialogTypes.push(d.type()); d.type() === 'confirm' || d.type() === 'beforeunload' ? d.accept() : d.dismiss(); });
   page.__errors = [];
   page.on('pageerror', e => page.__errors.push(String(e)));
   if (entries) await seed(page, entries);

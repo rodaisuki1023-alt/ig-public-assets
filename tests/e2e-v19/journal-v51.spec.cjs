@@ -249,3 +249,55 @@ test('legacy direct saves refuse and preserve the previous cache if writing the 
   expect(await page.evaluate(() => AtokoreJournal.ready)).toBe(true);
   expect(await page.evaluate(() => AtokoreJournal.readStored())).toEqual(baseState());
 });
+
+test('beforeunload guard fires while a save is pending and stays silent once committed', async ({ page }, info) => {
+  await delayFirstJournalRead(page);
+  await open(page, { [KEY]: baseState() });
+  await page.waitForFunction(() => typeof window.releaseInitialStockRead === 'function');
+  await go(page, 'stock');
+  await page.evaluate(() => adj(2, 1));
+  await expect(page.locator('#stockList [data-stock-id="2"] .qty b')).toHaveText('3袋');
+  expect(await page.evaluate(() => AtokoreJournal.pendingCount())).toBeGreaterThan(0);
+  // The guard's condition itself: a synthetic beforeunload is prevented while the save is pending.
+  expect(await page.evaluate(() => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  })).toBe(true);
+  // Real dialog flow: dismissing keeps the user on the page with the edit intact.
+  const types = [];
+  let mode = 'dismiss';
+  page.removeAllListeners('dialog');
+  page.on('dialog', async d => { types.push(d.type()); if (mode === 'accept') await d.accept(); else await d.dismiss(); });
+  const dismissedReload = page.reload().catch(() => null);
+  const sawDialog = await expect.poll(() => types.length, { timeout: 5000 }).toBeGreaterThan(0).then(() => true).catch(() => false);
+  if (sawDialog) {
+    expect(types[0]).toBe('beforeunload');
+    await Promise.race([dismissedReload, new Promise(resolve => setTimeout(resolve, 1000))]);
+    expect(await page.evaluate(() => typeof window.releaseInitialStockRead)).toBe('function');   // same document: navigation was cancelled
+    await expect(page.locator('#stockList [data-stock-id="2"] .qty b')).toHaveText('3袋');
+  } else {
+    // WebKit may not surface beforeunload as a Playwright dialog; the synthetic check above covers the guard there.
+    expect(info.project.name).toBe('webkit');
+    await dismissedReload;
+    await page.evaluate(() => AtokoreJournal.ready);
+  }
+  // Accepting leaves, and the pending edit replays exactly once.
+  mode = 'accept';
+  await page.reload();
+  expect(await page.evaluate(() => AtokoreJournal.ready)).toBe(true);
+  expect((await page.evaluate(() => AtokoreJournal.readStored())).items.find(x => x.id === 2).qty).toBe(3);
+  // Once committed, the guard is silent: no prevention, no dialog.
+  await page.evaluate(() => AtokoreJournal.flush());
+  expect(await page.evaluate(() => AtokoreJournal.pendingCount())).toBe(0);
+  expect(await page.evaluate(() => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  })).toBe(false);
+  types.length = 0;
+  await page.reload();
+  await page.evaluate(() => AtokoreJournal.ready);
+  expect(types).toEqual([]);
+  expect(page.__errors).toEqual([]);
+});
