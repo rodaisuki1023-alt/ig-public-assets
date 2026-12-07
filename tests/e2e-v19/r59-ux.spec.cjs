@@ -69,6 +69,30 @@ test('save warning: stays past 8 s, offers 「復旧の手順を開く」 when t
   expect(await inModal(page)).toBe(true);
 });
 
+// 第68回 checklist B-1: from the unresolved save warning into the recovery dialog, Esc must return the focus to the
+// warning's action and the unresolved warning must be shown again (not vanish with the dialog).
+test('save warning -> recovery dialog -> Esc: focus returns to the warning action and the warning stays', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await recoveryPage(page);
+  await go(page, 'stock');
+  await page.evaluate(() => adj(2, 1));
+  const banner = page.locator('#atkSafetyBanner');
+  await expect(banner).toContainText('保存できませんでした');
+  const action = banner.locator('.atk-safety-action');
+  await expect(action).toBeVisible();
+  await action.focus(); await page.keyboard.press('Enter');
+  await expect(page.locator('#sheet .atk-recovery-title')).toBeVisible();
+  expect(await inModal(page)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#modal')).not.toHaveClass(/\bon\b/);
+  const after = await page.evaluate(() => { const stopped = document.getElementById('atkSaveStopped'); const stoppedShown = !!stopped && !stopped.hidden && stopped.getBoundingClientRect().height > 0;
+    return { focusInWarning: !!document.activeElement?.closest('#atkSafetyBanner, #atkSaveStopped'), focusClass: document.activeElement?.className || '', bannerOn: document.getElementById('atkSafetyBanner')?.classList.contains('on') || false, stoppedShown, warningText: ((stoppedShown ? stopped.innerText : document.getElementById('atkSafetyBanner')?.innerText) || '').slice(0, 60) }; });
+  console.log(JSON.stringify({ b1Esc: after }));
+  expect(after.focusInWarning, 'focus returns to the warning (banner or its persistent save-stopped form), not to body').toBe(true);
+  expect(after.bannerOn || after.stoppedShown, 'the unresolved warning is shown again after Esc').toBe(true);
+  expect(after.warningText).toMatch(/保存できませんでした|保存の確認が必要です/);
+});
+
 test('healthy state: the backup sheet is a dialog too, and the normal backup stays the main action', async ({ page }) => {
   await open(page, { [KEY]: baseState() }, { receiptExperimental: false });
   expect(await page.evaluate(() => AtokoreJournal.ready)).toBe(true);

@@ -231,7 +231,8 @@ const stalled=({idempotent=false,late=null}={})=>{const calls=[];let release;
  return {synthetic:true,idempotent,lateAcceptance:'impossible',calls,
   send(m){calls.push(m);return new Promise(r=>{release=r;if(late)setTimeout(()=>r(late),late.after)})},   // ignores m.signal
   release:v=>release?.(v)}};
-test('C (Work 8th): a provider that never answers and ignores the abort -> the sender stops at its deadline, records ambiguous, never resends',{timeout:8000},async()=>{
+// The 60 s harness timeout covers the PGlite fixture setup on slow machines; the deadline assertions inside are unchanged.
+test('C (Work 8th): a provider that never answers and ignores the abort -> the sender stops at its deadline, records ambiguous, never resends',{timeout:60000},async()=>{
  const f=await fixture();
  try{
   const {runNotifySender}=await sender;
@@ -247,7 +248,7 @@ test('C (Work 8th): a provider that never answers and ignores the abort -> the s
   assert.equal(p.calls.length,1,'never a second call');
  }finally{await f.db.close()}
 });
-test('C (Work 8th): idempotent provider stalls past the deadline, answers late -> retried later with the SAME key, delivered once',{timeout:8000},async()=>{
+test('C (Work 8th): idempotent provider stalls past the deadline, answers late -> retried later with the SAME key, delivered once',{timeout:60000},async()=>{
  const f=await fixture();
  try{
   const {runNotifySender}=await sender;
@@ -264,7 +265,7 @@ test('C (Work 8th): idempotent provider stalls past the deadline, answers late -
   assert.deepEqual([...delivered.values()],[1],'the provider de-duplicated the key: one delivery');
  }finally{await f.db.close()}
 });
-test('C (Work 8th): the outcome cannot be committed (connection lost) -> in doubt; a non-idempotent provider is never called again',{timeout:8000},async()=>{
+test('C (Work 8th): the outcome cannot be committed (connection lost) -> in doubt; a non-idempotent provider is never called again',{timeout:60000},async()=>{
  const f=await fixture();
  try{
   const {runNotifySender}=await sender;

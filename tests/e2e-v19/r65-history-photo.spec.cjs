@@ -3,7 +3,7 @@
 const { test, expect } = require('@playwright/test');
 const { SEED_KEY, SEED, EGG_KEY, A_BYTES, dataA, FILE_A, HISTORY_BEFORE, HISTORY, KEY, fixture, harness, hit, result, tab, settled, snap,
   evidence, begin, undoInUi, withoutLocks, appConfirm, go, seedPhoto } = require('./r63-harness.cjs');
-const { stopRenderer } = require('./renderer-stop.cjs');
+const { stopRenderer, stopWebProcess } = require('./renderer-stop.cjs');
 const titles = s => JSON.parse(s.history).map(h => h.title);
 const PERSON = 'person entry while pending';
 const addHistory = (p, title) => p.evaluate(t => window.AtokoreHistory.add(t, 'synthetic', 'other'), title);
@@ -98,7 +98,7 @@ test('H64-1 after commit before finishing: a process stop and another tab additi
   const before = await begin(page);
   await pauseRestore(page);
   if (browserName === 'chromium') await stopRenderer(page);
-  else await page.close({ runBeforeUnload: false });
+  else await stopWebProcess(page);
   const c = await context.newPage(); await tab(c, null); await settled(c);
   await addHistory(c, PERSON);
   await c.reload(); await harness(c); await settled(c);

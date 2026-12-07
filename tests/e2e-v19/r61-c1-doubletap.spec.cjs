@@ -24,14 +24,19 @@ for (const width of WIDTHS) for (const gap of GAPS) for (const mode of ['touch',
         const before = await snap(page);
         // touch: two separate taps (iOS reports each tap as detail 1). mouse: a real double-click — the operating system
         // counts the second click as the second of a double-click (detail 2); separate slower clicks are deliberate.
+        // Record what sits under the finger at each pointerdown inside the page: an evaluate between the taps would
+        // add its own latency to the gap and can outrun the 800 ms guard on a loaded machine.
+        await page.evaluate(([x, y]) => { window.__c1 = []; addEventListener('pointerdown', () => { const e = document.elementFromPoint(x, y); window.__c1.push({ t: performance.now(), hit: e ? (e.id || '') + '|' + (e.className || '') + '|' + (e.textContent || '').trim().slice(0, 20) : null }); }, true); }, [x, y]);
         let n = 0;
         const tap = async () => { n++; if (mode === 'touch') await page.touchscreen.tap(x, y); else { await page.mouse.move(x, y); await page.mouse.down({ clickCount: n }); await page.mouse.up({ clickCount: n }); } };
-        await tap(); await page.waitForTimeout(gap); const hit = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.id || '') + '|' + (e.className || '') + '|' + (e.textContent || '').trim().slice(0, 20) : null; }, [x, y]); await tap();
+        await tap(); await page.waitForTimeout(gap); await tap();
         await page.waitForTimeout(400);
+        const rec = await page.evaluate(() => window.__c1);
+        const hit = rec[1]?.hit, interval = rec[1] && rec[0] ? Math.round(rec[1].t - rec[0].t) : null;
         const after = await snap(page);
         const removed = before.buys.filter(id => !after.buys.includes(id));
         const changed = Object.keys(after.qty).filter(k => after.qty[k] !== before.qty[k]).length + (after.n - before.n);
-        console.log(JSON.stringify({ width, gap, mode, zone, row, y: Math.round(y), secondTapHit: hit, removed, stockChanges: changed, bundle: BUNDLE }));
+        console.log(JSON.stringify({ width, gap, mode, zone, row, y: Math.round(y), intervalMs: interval, secondTapHit: hit, removed, stockChanges: changed, bundle: BUNDLE }));
         expect(removed, 'exactly the tapped row is bought (second tap hit ' + hit + ')').toEqual([row]);
         expect(changed).toBe(1);
         // Undo stays available and intuitive after the burst: a deliberate tap on 元に戻す later still works.
@@ -40,6 +45,56 @@ for (const width of WIDTHS) for (const gap of GAPS) for (const mode of ['touch',
         await page.waitForTimeout(1500);
       }
       expect(page.__errors).toEqual([]);
+    } finally { await ctx.close(); }
+  });
+
+// 第68回 checklist: the exact 393×852 device size, touch double taps in the undo zone.
+for (const gap of GAPS)
+  test(`C-1 double touch ${gap}ms at 393x852 (undo-zone) buys exactly once`, async ({ browser }, info) => {
+    const ctx = await browser.newContext({ ...info.project.use, hasTouch: true, isMobile: true, viewport: { width: 393, height: 852 } });
+    const page = await ctx.newPage();
+    try {
+     for (let attempt = 0; attempt < 3; attempt++) {
+      await open(page, { [KEY]: state() }); await go(page, 'buy');
+      const btn = page.locator('#buyList [data-buy-id="20"] .stableBuyStock');
+      await page.evaluate(() => { const el = document.querySelector('#buyList [data-buy-id="20"] .stableBuyStock'); document.body.style.paddingBottom = '900px';
+        const r = el.getBoundingClientRect(); scrollBy(0, r.top + r.height / 2 - (innerHeight - 94 - 26)); });
+      await page.waitForTimeout(100);
+      const b = await btn.boundingBox(); const x = b.x + b.width / 2, y = b.y + b.height / 2;
+      const before = await snap(page);
+      // Precise in-page touch dispatch: CDP taps add ~1 s of round-trip latency on a loaded machine, which would
+      // outrun the 800 ms guard and measure the harness instead of the product. The events hit-test for real
+      // (elementFromPoint at dispatch time) and carry the same detail/pointerType a real tap produces.
+      const rec = await page.evaluate(async ([x, y, gap]) => {
+        const out = [];
+        const tap = () => { const e = document.elementFromPoint(x, y); out.push({ t: performance.now(), hit: e ? (e.id || '') + '|' + (e.className || '') + '|' + (e.textContent || '').trim().slice(0, 20) : null });
+          e.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+          e.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+          e.dispatchEvent(new MouseEvent('click', { detail: 1, clientX: x, clientY: y, bubbles: true, cancelable: true })); };
+        tap(); await new Promise(r => setTimeout(r, gap)); tap();
+        return out;
+      }, [x, y, gap]);
+      await page.waitForTimeout(400);
+      const hit = rec[1]?.hit, interval = rec[1] && rec[0] ? Math.round(rec[1].t - rec[0].t) : null;
+      const after = await snap(page);
+      const removed = before.buys.filter(id => !after.buys.includes(id));
+      const changed = Object.keys(after.qty).filter(k => after.qty[k] !== before.qty[k]).length + (after.n - before.n);
+      console.log(JSON.stringify({ width: 393, height: 852, gap, mode: 'touch', zone: 'undo-zone', attempt, intervalMs: interval, secondTapHit: hit, removed, stockChanges: changed, bundle: BUNDLE }));
+      // A starved main thread can delay the second tap past the guard window; that measures the machine, not a
+      // double tap. Retry the scenario; only an in-window interval judges the product.
+      if (interval > 780 && attempt < 2) continue;
+      expect(interval, 'second tap landed inside the guard window').toBeLessThanOrEqual(780);
+      expect(removed, 'exactly the tapped row is bought (second tap hit ' + hit + ')').toEqual([20]);
+      expect(changed).toBe(1);
+      await expect(page.locator('#atkUndoBar')).toBeVisible();
+      // Deliberate undo after the guard still works at this size.
+      await page.waitForTimeout(1500);
+      const u = await page.getByRole('button', { name: '元に戻す', exact: true }).boundingBox();
+      await page.touchscreen.tap(u.x + u.width / 2, u.y + u.height / 2);
+      await expect.poll(async () => (await snap(page)).buys.includes(20)).toBe(true);
+      expect(page.__errors).toEqual([]);
+      break;
+     }
     } finally { await ctx.close(); }
   });
 

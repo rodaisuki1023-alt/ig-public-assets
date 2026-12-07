@@ -1,4 +1,4 @@
-const { stopRenderer } = require('./renderer-stop.cjs');
+const { stopRenderer, stopWebProcess } = require('./renderer-stop.cjs');
 // 第63回: deterministic fault injection around the restore photo staging and its post-commit work, on the real product
 // in a real browser (統括 第62回 H62-1 / H62-2, the cases beyond r63-stage-post-race.spec.cjs):
 //   - a missing staged set never completes the restore silently, and the person has a safe way out;
@@ -182,10 +182,11 @@ test('quota while the photos are moved in: the commit stays, the post-commit wor
   expect(after.undoData).toEqual(before.committed); expect(after.aside.map(([, v]) => v)).toEqual([SEED]); expect(after.undoOp).toBe(cut.post.opId);
 });
 
-// 第65回: WebKit has no CDP. There the forced end is the tab closed at once without its unload handlers (as in
-// r65-history-photo); a renderer SIGKILL needs Chromium's process ids and is not run in WebKit.
+// WebKit has no CDP. Its forced end is an OS SIGKILL of this browser's WPEWebProcess, identified
+// through /proc ancestry (renderer-stop.cjs), so the page ends without unload handlers just as a
+// real process stop would; a plain tab close is kept only where the case is about closing the tab.
 async function forcedEnd(page, context, browserName) {
-  if (browserName !== 'chromium') return page.close({ runBeforeUnload: false });
+  if (browserName !== 'chromium') return stopWebProcess(page);
   await stopRenderer(page);
 }
 
