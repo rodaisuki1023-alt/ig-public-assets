@@ -26,7 +26,7 @@ for (const width of WIDTHS) for (const gap of GAPS) for (const mode of ['touch',
         // counts the second click as the second of a double-click (detail 2); separate slower clicks are deliberate.
         // Record what sits under the finger at each pointerdown inside the page: an evaluate between the taps would
         // add its own latency to the gap and can outrun the 800 ms guard on a loaded machine.
-        await page.evaluate(([x, y]) => { window.__c1 = []; addEventListener('pointerdown', () => { const e = document.elementFromPoint(x, y); window.__c1.push({ t: performance.now(), hit: e ? (e.id || '') + '|' + (e.className || '') + '|' + (e.textContent || '').trim().slice(0, 20) : null }); }, true); }, [x, y]);
+        await page.evaluate(([x, y]) => { window.__c1 = []; addEventListener('pointerdown', ev => { const e = document.elementFromPoint(x, y); window.__c1.push({ t: performance.now(), detail: ev.detail, hit: e ? (e.id || '') + '|' + (e.className || '') + '|' + (e.textContent || '').trim().slice(0, 20) : null }); }, true); }, [x, y]);
         let n = 0;
         const tap = async () => { n++; if (mode === 'touch') await page.touchscreen.tap(x, y); else { await page.mouse.move(x, y); await page.mouse.down({ clickCount: n }); await page.mouse.up({ clickCount: n }); } };
         await tap(); await page.waitForTimeout(gap); await tap();
@@ -36,7 +36,7 @@ for (const width of WIDTHS) for (const gap of GAPS) for (const mode of ['touch',
         const after = await snap(page);
         const removed = before.buys.filter(id => !after.buys.includes(id));
         const changed = Object.keys(after.qty).filter(k => after.qty[k] !== before.qty[k]).length + (after.n - before.n);
-        console.log(JSON.stringify({ width, gap, mode, zone, row, y: Math.round(y), intervalMs: interval, secondTapHit: hit, removed, stockChanges: changed, bundle: BUNDLE }));
+        console.log(JSON.stringify({ width, gap, mode, zone, row, y: Math.round(y), intervalMs: interval, secondTapDetail: rec[1]?.detail ?? null, secondTapHit: hit, removed, stockChanges: changed, bundle: BUNDLE }));
         expect(removed, 'exactly the tapped row is bought (second tap hit ' + hit + ')').toEqual([row]);
         expect(changed).toBe(1);
         // Undo stays available and intuitive after the burst: a deliberate tap on 元に戻す later still works.
@@ -130,5 +130,51 @@ for (const width of [320, 393])
       await page.getByRole('button', { name: '元に戻す', exact: true }).focus(); await page.keyboard.press('Enter');
       await expect.poll(async () => (await snap(page)).buys.includes(23)).toBe(true);
       expect(page.__errors).toEqual([]);
+    } finally { await ctx.close(); }
+  });
+
+// 第69回: a discrete mouse click (detail 1) 500-800 ms after buying is the tail of a double tap, not a deliberate
+// undo. The guard suppresses any pointer activation on the same spot inside its window; after the window a
+// deliberate mouse undo still works. Precise in-page dispatch, as in the 393x852 touch case above.
+for (const gap of [500, 700])
+  test(`C-1 discrete mouse click ${gap}ms at 393x852 (undo-zone) buys exactly once`, async ({ browser }, info) => {
+    const ctx = await browser.newContext({ ...info.project.use, viewport: { width: 393, height: 852 } });
+    const page = await ctx.newPage();
+    try {
+     for (let attempt = 0; attempt < 3; attempt++) {
+      await open(page, { [KEY]: state() }); await go(page, 'buy');
+      await page.evaluate(() => { const el = document.querySelector('#buyList [data-buy-id="20"] .stableBuyStock'); document.body.style.paddingBottom = '900px';
+        const r = el.getBoundingClientRect(); scrollBy(0, r.top + r.height / 2 - (innerHeight - 94 - 26)); });
+      await page.waitForTimeout(100);
+      const b = await page.locator('#buyList [data-buy-id="20"] .stableBuyStock').boundingBox(); const x = b.x + b.width / 2, y = b.y + b.height / 2;
+      const before = await snap(page);
+      const rec = await page.evaluate(async ([x, y, gap]) => {
+        const out = [];
+        const click = () => { const e = document.elementFromPoint(x, y); out.push({ t: performance.now(), detail: 1, hit: e ? (e.id || '') + '|' + (e.className || '') + '|' + (e.textContent || '').trim().slice(0, 20) : null });
+          e.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+          e.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'mouse', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+          e.dispatchEvent(new MouseEvent('click', { detail: 1, clientX: x, clientY: y, bubbles: true, cancelable: true })); };
+        click(); await new Promise(r => setTimeout(r, gap)); click();
+        return out;
+      }, [x, y, gap]);
+      await page.waitForTimeout(400);
+      const hit = rec[1]?.hit, interval = rec[1] && rec[0] ? Math.round(rec[1].t - rec[0].t) : null;
+      const after = await snap(page);
+      const removed = before.buys.filter(id => !after.buys.includes(id));
+      const changed = Object.keys(after.qty).filter(k => after.qty[k] !== before.qty[k]).length + (after.n - before.n);
+      console.log(JSON.stringify({ width: 393, height: 852, gap, mode: 'mouse-discrete', zone: 'undo-zone', attempt, intervalMs: interval, secondTapDetail: rec[1]?.detail ?? null, secondTapHit: hit, removed, stockChanges: changed, bundle: BUNDLE }));
+      if (interval > 780 && attempt < 2) continue;
+      expect(interval, 'second click landed inside the guard window').toBeLessThanOrEqual(780);
+      expect(removed, 'exactly the clicked row is bought (second click hit ' + hit + ')').toEqual([20]);
+      expect(changed).toBe(1);
+      await expect(page.locator('#atkUndoBar')).toBeVisible();
+      // A deliberate mouse undo after the guard still works.
+      await page.waitForTimeout(1500);
+      const u = await page.getByRole('button', { name: '元に戻す', exact: true }).boundingBox();
+      await page.mouse.click(u.x + u.width / 2, u.y + u.height / 2);
+      await expect.poll(async () => (await snap(page)).buys.includes(20)).toBe(true);
+      expect(page.__errors).toEqual([]);
+      break;
+     }
     } finally { await ctx.close(); }
   });
