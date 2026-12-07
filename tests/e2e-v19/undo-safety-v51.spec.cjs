@@ -3,7 +3,7 @@
 // loses the tap, and every undo reaches the right purchase exactly once (stock, shopping row, history, the server's ops).
 // L1b / S4b failed on 第38回 B (e9e9c39: B was undone by a press made on A); L2 / S5 failed on 第38回 A (the tap was lost).
 const { test, expect } = require('@playwright/test');
-const { open, go, stored, baseState, KEY, HISTORY, appConfirm } = require('./helpers.cjs');
+const { open, go, stored, historyEntries, baseState, KEY, appConfirm } = require('./helpers.cjs');
 const localDay = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const tracked = (extra = {}) => ({ v: 1, base: 60, since: localDay(), perDay: 6, perPack: 60, refillDays: 5, pieceUnit: '枚', size: null, snoozeUntil: null, confirmedAt: localDay(), ...extra });
 function purchaseState() { const s = baseState(); s.items[1].track = tracked();
@@ -62,10 +62,7 @@ test.describe('local purchases (no sharing)', () => {
     expect(Number(seqB)).toBe(Number(seqA) + 1);
     expect(await buysOf(page)).toEqual([]);
     expect(await pressedButton.evaluate(button => button === document.querySelector('#atkLastPurchaseUndo [data-atk-last-undo]'))).toBe(true);
-    const undoHistory = () => page.evaluate(key => {
-      const history = JSON.parse(localStorage.getItem(key) || '[]');
-      return (Array.isArray(history) ? history : history.entries || []).filter(entry => entry.title === '「買った」を取り消し');
-    }, HISTORY);
+    const undoHistory = async () => (await historyEntries(page)).filter(entry => entry.title === '「買った」を取り消し');
     expect(await undoHistory()).toEqual([]);
     const point = await pressedButton.evaluate(button => {
       const rect = button.getBoundingClientRect();
@@ -86,8 +83,8 @@ test.describe('local purchases (no sharing)', () => {
     await undoBtn(page).click(); await expect.poll(() => qtyOf(page, 1)).toBe(1); expect(await qtyOf(page, 2)).toBe(4);
     expect(await buysOf(page)).toEqual([21]);
     expect((await stored(page)).buys[0]).toMatchObject({ id: 21, stockId: 1, name: '牛乳', qty: 1, unit: '本' });
+    await expect.poll(async () => (await undoHistory()).length).toBe(1);
     const undos = await undoHistory();
-    expect(undos).toHaveLength(1);
     expect(undos[0].refs).toEqual([{ id: 21, kind: 'buy', name: '牛乳', unit: '本' }]);
     expect(page.__errors).toEqual([]);
   });
@@ -121,9 +118,9 @@ test.describe('local purchases (no sharing)', () => {
     await page.waitForTimeout(500);
     const s = await stored(page);
     expect(s.items.find(x => x.id === 2).qty).toBe(2); expect(s.buys.filter(x => x.id === 20)).toHaveLength(1);
-    const hist = await page.evaluate(k => JSON.parse(localStorage.getItem(k) || '[]'), HISTORY);
-    const undos = (Array.isArray(hist) ? hist : hist.entries || []).filter(h => /「買った」を取り消し/.test(JSON.stringify(h)));
-    expect(undos).toHaveLength(1);
+    const undosOf = async () => (await historyEntries(page)).filter(h => /「買った」を取り消し/.test(JSON.stringify(h)));
+    await expect.poll(async () => (await undosOf()).length).toBe(1);
+    const undos = await undosOf();
     expect(JSON.stringify(undos[0])).toContain('パンパース'); expect(JSON.stringify(undos[0])).not.toContain('牛乳');
     expect(page.__errors).toEqual([]);
   });

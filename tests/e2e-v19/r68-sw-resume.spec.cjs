@@ -62,19 +62,19 @@ test('offline stock edits persist through reconnect and reload', async ({ page, 
   test.slow(); // three offline/online reloads through the worker; slow under parallel CI load
   await open(page, { [KEY]: baseState() });
   await waitForWorker(page);
+  // A worker-served reload can render fully while Playwright's domcontentloaded waiter stalls
+  // (observed: 180s timeout with a fully rendered snapshot). Wait for the UI instead.
+  const reloadAndWait = async () => { await page.reload({ waitUntil: 'commit' }); await expect(page.locator('#bfNavAdd')).toBeVisible(); };
   await context.setOffline(true);
   try {
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.locator('#bfNavAdd')).toBeVisible();
+    await reloadAndWait();
     await page.evaluate(() => { items.find(x => x.id === 1).qty = 4; save(); });
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.locator('#bfNavAdd')).toBeVisible();
+    await reloadAndWait();
     expect(await qtyOf(page, 1)).toBe(4);
   } finally {
     await context.setOffline(false);
   }
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.locator('#bfNavAdd')).toBeVisible();
+  await reloadAndWait();
   expect(await qtyOf(page, 1)).toBe(4);
   expect(page.__errors).toEqual([]);
 });

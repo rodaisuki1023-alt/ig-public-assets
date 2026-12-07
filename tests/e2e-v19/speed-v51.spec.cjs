@@ -1,7 +1,7 @@
 // v51 第11回: speed changes keep every behaviour (hidden lists drawn when shown, −／＋ quick path, OCR parts
 // only with OCR on, lazy pictures), the direct count entry, and purchase / undo / reload consistency.
 const { test, expect } = require('@playwright/test');
-const { open, go, stored, baseState, KEY } = require('./helpers.cjs');
+const { open, go, stored, historyEntries, baseState, KEY } = require('./helpers.cjs');
 
 test('a hidden list is drawn when its page is shown, by go() or by any page switch', async ({ page }) => {
   await open(page, { [KEY]: baseState() });
@@ -38,7 +38,7 @@ test('−／＋: every tap is saved and crossing the reorder line updates the ma
   await expect(page.locator('#stockList [data-stock-id="1"] .atk-lv-tag')).toHaveText('余裕あり');
   // The undo bar still offers the last change; history has one entry per tap.
   await expect(page.locator('#atkUndoBar')).toContainText('牛乳の数量を変更しました');
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('atokorePreviewHistoryV19') || '[]').filter(h => /牛乳/.test(h.detail || '')).length)).toBe(5);
+  await expect.poll(async () => (await historyEntries(page)).filter(h => /牛乳/.test(h.detail || '')).length).toBe(5);
   // Shopping quantity −／＋ on the shopping page.
   await go(page, 'buy');
   await page.locator('#buyList [data-buy-id="10"] .qty button:last-child').click();
@@ -112,7 +112,7 @@ test('direct count entry in the product sheet: one step, recorded like ＋／－
   await page.locator('#sheet .atk-detail-setqty').getByRole('button', { name: 'この数にする' }).click();
   await expect(page.locator('#sheet .atk-detail-qty')).toContainText('60 袋');
   expect((await stored(page)).items.find(x => x.id === 2).qty).toBe(60);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('atokorePreviewHistoryV19') || '[]')[0]?.detail)).toContain('2袋 → 60袋');
+  await expect.poll(async () => (await historyEntries(page))[0]?.detail).toContain('2袋 → 60袋');
   const sum = await page.locator('#sheet .atk-detail-setqty summary').boundingBox();
   expect(sum.height).toBeGreaterThanOrEqual(44);
   expect(page.__errors).toEqual([]);
@@ -127,6 +127,10 @@ test('purchase, undo and reload agree: stock, shopping list and history, and no 
   expect(s.items.find(x => x.id === 1).qty).toBe(1);
   expect(s.buys.map(b => b.id).sort()).toEqual([10, 11]);
   await page.locator('#buyList [data-buy-id="11"] .stableBuyStock').click();
+  // Let the purchase commit settle first: reloading mid-commit trips the beforeunload guard
+  // (WebKit cancels the navigation when the dialog is dismissed).
+  await expect.poll(async () => (await stored(page)).items.find(x => x.id === 1).qty).toBe(3);
+  await expect.poll(() => page.evaluate(() => AtokoreJournal.historyStatus().pending)).toBe(0);
   await page.reload();
   await page.waitForFunction(() => !!document.getElementById('bfNavAdd'));
   s = await stored(page);

@@ -28,6 +28,10 @@ async function open(page, entries, options = {}) {
 }
 
 const stored = page => page.evaluate(k => JSON.parse(localStorage.getItem(k) || 'null'), KEY);
+// v68: operation history lives in the journal's authoritative store, not the legacy localStorage
+// key (HISTORY stays for seeding legacy fixtures). Newest entry first; writes commit async, so
+// callers asserting fresh entries should poll.
+const historyEntries = page => page.evaluate(async () => (await AtokoreJournal.readHistory()).entries);
 const go = (page, p) => page.evaluate(p => window.go(p), p);
 
 async function chooseBaby(page, { kind, brand, type, size, series }) {
@@ -81,4 +85,4 @@ async function appConfirm(page, accept) {
   return text;
 }
 
-module.exports = { APP, KEY, HISTORY, seed, open, stored, go, chooseBaby, commitBatch, shot, baseState, appConfirm };
+module.exports = { APP, KEY, HISTORY, seed, open, stored, historyEntries, go, chooseBaby, commitBatch, shot, baseState, appConfirm };

@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { open, go, stored, baseState, chooseBaby, KEY, HISTORY, shot, commitBatch, appConfirm } = require('./helpers.cjs');
+const { open, go, stored, historyEntries, baseState, chooseBaby, KEY, HISTORY, shot, commitBatch, appConfirm } = require('./helpers.cjs');
 const raw = page => page.evaluate(k => localStorage.getItem(k), KEY);
 const memory = page => page.evaluate(() => JSON.parse(JSON.stringify({ items, buys, routines })));
 
@@ -64,7 +64,7 @@ for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932]]) 
       expect(confirmations).toHaveLength(2); // cancelled, then failed-and-retried; no further prompt
       expect(page.__dialogs).toEqual([]); // no native dialog at any point
       expect(await page.evaluate(() => localStorage.getItem('atokoreTrialV4'))).toBe(production);
-      expect(await page.evaluate(k => JSON.parse(localStorage.getItem(k)), HISTORY)).toEqual([]);
+      expect(await historyEntries(page)).toEqual([]);
       await shot(page, info, `${width}-routine-confirmed`);
       await page.reload();
       expect(await stored(page)).toEqual(saved);

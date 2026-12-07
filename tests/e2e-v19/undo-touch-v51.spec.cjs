@@ -5,7 +5,7 @@
 // mixed purchases undoes nothing, and a press whose purchase is unknown is refused. Real touch input goes through CDP
 // (Chromium); a synthetic event sequence covers both engines; a tap and a keyboard press still undo in one go.
 const { test, expect } = require('@playwright/test');
-const { open, go, stored, baseState, KEY, HISTORY, appConfirm } = require('./helpers.cjs');
+const { open, go, stored, historyEntries, baseState, KEY, appConfirm } = require('./helpers.cjs');
 const localDay = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const tracked = () => ({ v: 1, base: 60, since: localDay(), perDay: 6, perPack: 60, refillDays: 5, pieceUnit: '枚', size: null, snoozeUntil: null, confirmedAt: localDay() });
 function purchaseState() { const s = baseState(); s.items[1].track = tracked();
@@ -58,12 +58,11 @@ test.describe('touch (CDP, Chromium): local purchases', () => {
       for (const ev of ['atokore-page-changed', 'visibilitychange']) await page.evaluate(t => document.dispatchEvent(new Event(t)), ev);
       await touch(cdp, 'touchEnd', []);
       await expect.poll(() => qtyOf(page, 2)).toBe(2); expect(await buysOf(page)).toEqual([20, 21]);
-      await tapBuy(page, 21); p = await centre(page);                     // a plain tap
+      await tapBuy(page, 21); await page.waitForTimeout(900); p = await centre(page);   // a plain tap, after the same-spot bounce-guard window (C-1)
       await touch(cdp, 'touchStart', [{ x: p.x, y: p.y, id: 3 }]); await touch(cdp, 'touchEnd', []);
       await expect.poll(() => qtyOf(page, 1)).toBe(1);
-      const hist = await page.evaluate(k => JSON.parse(localStorage.getItem(k) || '[]'), HISTORY);
-      const undos = (Array.isArray(hist) ? hist : hist.entries || []).filter(h => /「買った」を取り消し/.test(JSON.stringify(h)));
-      expect(undos).toHaveLength(2);
+      const undosOf = async () => (await historyEntries(page)).filter(h => /「買った」を取り消し/.test(JSON.stringify(h)));
+      await expect.poll(async () => (await undosOf()).length).toBe(2);
       expect(page.__errors).toEqual([]);
     } finally { await ctx.close(); }
   });

@@ -1,5 +1,5 @@
 const {test,expect}=require('@playwright/test');
-const {open,go,stored,baseState,KEY,HISTORY,shot, appConfirm}=require('./helpers.cjs');
+const {open,go,stored,historyEntries,baseState,KEY,HISTORY,shot, appConfirm}=require('./helpers.cjs');
 const EMU='http://127.0.0.1:'+(process.env.E2E_HH_PORT||4720);
 const CFG={url:EMU,anonKey:'emu-anon-key',google:true,guest:true,email:false};
 for(const width of [320,390,430])test(`home v43 has two safe actions, real local activity and a single navigation row at ${width}px`,async({page},info)=>{
@@ -39,7 +39,7 @@ test('no alerts for sufficient stock, new successful batch appears once, failed 
  await page.evaluate(()=>window.AtokoreQuickAdd.openWithEntries([{name:'新しいティッシュ',qty:2,unit:'箱',cat:'日用品'}]));
  await page.evaluate(()=>{const old=Storage.prototype.setItem;window.undoSave=()=>Storage.prototype.setItem=old;Storage.prototype.setItem=function(k,v){if(k==='atokorePreviewTrialV19')throw new DOMException('full','QuotaExceededError');return old.call(this,k,v)}});
  await page.click('#qaCommit');await expect(page.locator('#qaNotice')).toContainText('保存できませんでした');
- expect(await page.evaluate(k=>JSON.parse(localStorage.getItem(k)),HISTORY)).toEqual([]);expect(await stored(page)).toEqual(initial);
+ expect(await historyEntries(page)).toEqual([]);expect(await stored(page)).toEqual(initial);
  await page.evaluate(()=>window.undoSave());await page.click('#qaCommit');await go(page,'home');
  await expect(page.locator('#atkHomeActivity')).toContainText('新しいティッシュ');await expect(page.locator('#atkHomeActivity li')).toHaveCount(1);
  await page.reload();await expect(page.locator('#atkHomeActivity')).toContainText('新しいティッシュ');

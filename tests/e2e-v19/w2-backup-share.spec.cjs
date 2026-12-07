@@ -45,7 +45,7 @@ test.describe('backup and restore', () => {
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('.atk-backup-primary')]);
     const file = info.outputPath('backup.json'); await download.saveAs(file);
     const backup = JSON.parse(fs.readFileSync(file, 'utf8'));
-    expect(backup.format).toBe(2);
+    expect(backup.format).toBe(3);
     expect(backup.photos).toHaveLength(1);
     expect(backup.photos[0]).toMatchObject({ id: '2', name: 'パンパース さらさらケア おむつ テープ M', unit: '袋' });
     await expect(page.locator('#atkSafetyBanner')).toContainText('写真1枚を含みます');
