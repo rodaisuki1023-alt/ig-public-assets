@@ -304,3 +304,6 @@ html.atk-large-text body.atk-v17 #stockList .bf-stock-card .name{display:block!i
 .atk-pack-unreg ul{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:6px}
 .atk-pack-unreg li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .atk-pack-unreg li .atk-pack-cand-name{flex:1 1 8em;min-width:0;overflow-wrap:anywhere}
+
+/* Keep the label inside the tab's flex box, including WebKit at enlarged text sizes. */
+html body .tabs .tab.tab > span:not([hidden]){min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:normal}

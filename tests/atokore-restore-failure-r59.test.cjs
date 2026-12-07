@@ -86,7 +86,7 @@ test('a restore that commits: new data, undo copy of the data before, history re
   assert.deepEqual(memory(s.w), next);
   assert.deepEqual(s.journal.db.data, next);
   assert.deepEqual(s.journal.db.undo.data, s.initial);
-  assert.equal(JSON.parse(s.w.localStorage.getItem('atokoreHistoryV1'))[0].title, 'テスト復元の履歴');
+  assert.equal(s.journal.db.history[0].title, 'テスト復元の履歴');
   assert.equal(s.photos.calls.stage, 1); assert.equal(s.photos.calls.activate, 1);
   assert.equal(s.journal.db.post, null);
   assert.match(s.w.document.getElementById('atkSafetyBanner').textContent, /復元しました（保存を確定しました/);
@@ -100,18 +100,20 @@ test('a refused restore with no earlier undo copy leaves no undo copy behind', a
   assert.equal(s.w.localStorage.getItem('atokoreTrialV4BeforeRestore'), null);
 });
 
-test('when the restored history cannot be written, the restore says so and keeps it as unfinished work', async t => {
-  const s = await screen(t);
-  const original = s.w.Storage.prototype.setItem;
-  s.w.Storage.prototype.setItem = function (k, v) { if (k === 'atokoreHistoryV1') throw new Error('quota'); return original.call(this, k, v); };
-  await s.choose({ ...empty(), items: [row(7, 'テスト復元候補')] }, { history: [{ title: 'テスト復元の履歴' }] });
-  assert.match(s.w.document.getElementById('atkSafetyBanner').textContent, /変更履歴の反映が終わっていません/);
-  assert.equal(s.journal.db.post.kind, 'restore', 'kept for the next start');
-  assert.equal(s.w.document.documentElement.dataset.atkSaveState, 'recovery');
-  s.w.Storage.prototype.setItem = original;
-  assert.equal(await s.w.AtokoreDataSafety.rollForward(), 'done');
+test('history storage failure aborts the commit with the original history and undo copy intact', async t => {
+  let fail = true;
+  const s = await screen(t, { fail: kind => fail && kind === 'restore' && 'abort' });
+  const before = committed(s);
+  const history = [{ title: 'テスト復元の履歴' }];
+  const next = { ...empty(), items: [row(7, 'テスト復元候補')] };
+  await s.choose(next, { history });
+  assert.match(s.w.document.getElementById('atkSafetyBanner').textContent, /何も変更していません/);
+  assert.deepEqual(committed(s), before);
+  assert.equal(s.journal.db.history[0].title, 'テスト既存履歴');
+  fail = false;
+  await s.choose(next, { history });
+  assert.deepEqual(s.journal.db.history, history);
   assert.equal(s.journal.db.post, null);
-  assert.equal(JSON.parse(s.w.localStorage.getItem('atokoreHistoryV1'))[0].title, 'テスト復元の履歴');
 });
 
 test('undo restores the data and history before, once; a second undo is refused', async t => {
@@ -121,7 +123,7 @@ test('undo restores the data and history before, once; a second undo is refused'
   (await undoBtn()).click();
   for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r));
   assert.deepEqual(s.journal.db.data, s.initial);
-  assert.equal(JSON.parse(s.w.localStorage.getItem('atokoreHistoryV1'))[0].title, 'テスト既存履歴');
+  assert.equal(s.journal.db.history[0].title, 'テスト既存履歴');
   assert.equal(s.photos.calls.undo, 1);
   assert.equal(s.journal.db.undo, null);
   assert.equal(await undoBtn(), null, 'no undo button once used');

@@ -3,7 +3,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{execFileSync}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),src=path.join(root,'atokore-live-v125'),builder=path.join(root,'scripts/atokore/build-safe-trial.py');
-const build=(source,dest)=>execFileSync('python3',['-I',builder,source,dest,'19'],{env:{...process.env,ATOKORE_BUILD_SHA:'0123456789abcdef0123456789abcdef01234567'},stdio:'pipe'}).toString();
+const build=(source,dest)=>execFileSync('python3',['-B', '-I',builder,source,dest,'19'],{env:{...process.env,ATOKORE_BUILD_SHA:'0123456789abcdef0123456789abcdef01234567'},stdio:'pipe'}).toString();
 test('safe trial: null config, no Supabase/keys, own storage, photo DB and SW caches, CSP and noindex, manifest',()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'atk-safe-')),dest=path.join(dir,'site');
  try{

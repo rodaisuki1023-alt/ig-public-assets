@@ -10,7 +10,7 @@ const EGG_KEY = JSON.stringify(['3', '卵', '個']), MILK_KEY = JSON.stringify([
 const A_BYTES = JPEG.concat([0xa1]), B_BYTES = JPEG.concat([0xb2]);
 const dataA = baseState({ items: [{ id: 3, name: '卵', cat: '食料品', qty: 12, unit: '個' }], buys: [], routines: [] });
 const dataB = baseState({ items: [{ id: 4, name: '牛乳', cat: '食料品', qty: 2, unit: '本' }], buys: [], routines: [] });
-const backup = (data, history, photo) => JSON.stringify({ app: 'atokore', format: 2, data, history: [{ title: history }], photos: [photo] });
+const backup = (data, history, photo) => JSON.stringify({ app: 'atokore', format: 3, photoCompleteness: 'complete', photoCount: 1, data, history: [{ title: history }], photos: [photo] });
 const FILE_A = backup(dataA, 'history A', { id: '3', name: '卵', unit: '個', jpeg: Buffer.from(A_BYTES).toString('base64') });
 const FILE_B = backup(dataB, 'history B', { id: '4', name: '牛乳', unit: '本', jpeg: Buffer.from(B_BYTES).toString('base64') });
 // A backup with neither a history nor photos (format 2 without the optional parts).
@@ -38,7 +38,7 @@ async function harness(page) {
       window[obj] = copy;
     };
     window.__prep = async text => { window.__parsed = AtokoreDataSafety.parseBackup(text); window.__rev = await AtokoreJournal.wholeRev(); return window.__rev; };
-    window.__go = () => { window.__done = AtokoreDataSafety.applyRestore(window.__parsed, window.__rev).then(ok => ({ ok }), e => ({ error: String(e) })); };
+    window.__go = () => { window.__done = AtokoreDataSafety.applyRestore(window.__parsed, window.__rev, { acceptIncompletePhotos: true }).then(ok => ({ ok }), e => ({ error: String(e) })); };
   });
 }
 const hit = (page, name) => expect.poll(() => page.evaluate(n => window.__hits[n] || 0, name), { timeout: 10000 }).toBeGreaterThan(0);
@@ -66,7 +66,7 @@ async function snap(page) {
     try { rows = await new Promise((ok, no) => { const out = [], c = db.transaction('photos').objectStore('photos').openCursor(); c.onsuccess = () => { const x = c.result; if (!x) { ok(out); return; } out.push([x.key, x.value && x.value.bytes ? Array.from(x.value.bytes) : x.value]); x.continue(); }; c.onerror = () => no(c.error); }); } finally { db.close(); }
     const live = Object.fromEntries(rows.filter(([k]) => typeof k === 'string' && k.startsWith('[')));
     return { committed: await AtokoreJournal.readStored(), rev: meta.rev, undoOp: meta.undo ? meta.undo.opId : null, undoData: meta.undo ? meta.undo.data : null,
-      post: meta.post ? { kind: meta.post.kind, opId: meta.post.opId, rev: meta.post.rev } : null, history: localStorage.getItem(HISTORY), live,
+      post: meta.post ? { kind: meta.post.kind, opId: meta.post.opId, rev: meta.post.rev } : null, history: JSON.stringify((await AtokoreJournal.readHistory()).entries), live,
       staged: rows.filter(([k]) => typeof k === 'string' && k.startsWith('r61:stage:')).map(([k]) => k).sort(),
       aside: rows.filter(([k]) => typeof k === 'string' && (k.startsWith('r61:aside:') || k.startsWith('beforeRestore:'))).map(([k, v]) => [k, v]).sort(),
       state: document.documentElement.dataset.atkSaveState };

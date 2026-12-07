@@ -194,7 +194,7 @@ doc.addEventListener('click',async e=>{
  if(!withinUndo(lp.at)){renderLastPurchase();message(EXPIRED_TEXT);return}
  lp.busy=true;lp.error=null;renderLastPurchase();
  // Whatever happens, only THIS purchase's state is touched when the answer comes back.
- try{await lp.run();if(lastPurchase===lp)lastPurchase=null;clearUndo(lp.run);message('直前の「買った」を取り消しました')}
+ try{const focus=await lp.run();if(lastPurchase===lp)lastPurchase=null;clearUndo(lp.run);if(focus&&doc.activeElement===doc.body)focus();message('直前の「買った」を取り消しました')}
  catch(err){lp.error=err.message||'取り消せませんでした。'}
  finally{lp.busy=false;if(lastPurchase===lp||!lastPurchase)renderLastPurchase()}
 });
@@ -277,7 +277,7 @@ function offerUndo(label,run){
  const button=doc.createElement('button');button.type='button';button.textContent='元に戻す';
  button.addEventListener('click',async()=>{
   if(button.disabled||undo!==run)return;button.disabled=true;clearTimeout(undoTimer);
-  try{await run();clearUndo(run);message('直前の操作を元に戻しました')}
+  try{const focus=await run();clearUndo(run);if(focus&&doc.activeElement===doc.body)focus();message('直前の操作を元に戻しました')}
   catch(e){
    // Only this bar shows the error and gets more time; a newer bar is left as it is.
    if(undo!==run)return;
@@ -301,6 +301,8 @@ for(const [name,key] of [['adj','items'],['badj','buys']]){
 for(const name of ['buyOneToStockV125H','bought']){
  const original=root[name];if(typeof original!=='function')continue;
  root[name]=function(...args){
+  const focused=doc.activeElement;
+  const keyboardRow=focused?.matches('.stableBuyStock:focus-visible')?focused.closest('[data-buy-id]'):null;
   const before=snapshot(),result=original.apply(this,args),after=snapshot();
   const removed=before.buys.filter(x=>!after.buys.some(y=>String(y.id)===String(x.id)));
   if(!removed.length)return result;
@@ -318,7 +320,7 @@ for(const name of ['buyOneToStockV125H','bought']){
    if(done)throw Error('この購入はすでに取り消しました。');
    if(running)throw Error('取り消しを処理しています。');
    if(!withinUndo(at)){if(lastPurchase?.run===runUndo)lastPurchase=null;renderLastPurchase();throw Error(EXPIRED_TEXT)}
-   running=true;try{await undoOnce()}finally{running=false}
+   running=true;try{return await undoOnce()}finally{running=false}
   };
   const undoOnce=async()=>{
    if(shared){
@@ -339,13 +341,29 @@ for(const name of ['buyOneToStockV125H','bought']){
    }
    if(root.AtokoreHousehold?.homeState?.().joined)throw Error('家族共有の開始後は、この端末だけの購入を戻せません。');
    const next=inverseCounters(snapshot(),changes);
-   for(const b of removed){if(next.buys.some(x=>String(x.id)===String(b.id)))throw Error('買い物リストが変わったため戻せません。');next.buys.push(copy(b))}
+   for(const b of removed){
+    if(next.buys.some(x=>String(x.id)===String(b.id)))throw Error('買い物リストが変わったため戻せません。');
+    const at=before.buys.indexOf(b);
+    const later=new Set(before.buys.slice(at+1).map(x=>String(x.id)));
+    const index=next.buys.findIndex(x=>later.has(String(x.id)));
+    next.buys.splice(index<0?next.buys.length:index,0,copy(b));
+   }
    persist(next);log('「買った」を取り消し',removed.map(x=>x.name).join('、'),{refs:removed.map(x=>({id:x.id,kind:'buy',name:x.name,unit:x.unit})),change:'買い物リストに戻した'});
    finish();
+   return ()=>{
+    if(!doc.getElementById('pg-buy')?.classList.contains('on'))return;
+    const row=[...doc.querySelectorAll('[data-buy-id]')].find(n=>n.dataset.buyId===String(removed[0].id));
+    (row?.querySelector('.stableBuyStock')||doc.getElementById('buyName'))?.focus();
+   };
   };
   offerUndo(removed.length+'商品を「買った」にしました',runUndo);
   lastPurchase={label:removed.map(x=>x.name).slice(0,2).join('、')+(removed.length>2?' ほか'+(removed.length-2)+'商品':''),run:runUndo,at,seq:++lastSeq};
   renderLastPurchase();
+  if(keyboardRow&&!keyboardRow.isConnected&&doc.getElementById('pg-buy')?.classList.contains('on')){
+   const index=before.buys.findIndex(b=>String(b.id)===keyboardRow.dataset.buyId);
+   const controls=doc.querySelectorAll('#buyList .stableBuyStock');
+   (controls[Math.min(index,controls.length-1)]||doc.getElementById('buyName'))?.focus();
+  }
   return result;
  };
 }

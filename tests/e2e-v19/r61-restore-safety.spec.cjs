@@ -1,3 +1,4 @@
+const { stopRenderer } = require('./renderer-stop.cjs');
 // 第61回 (Work High/Medium): acceptance tests for restore and "復元前に戻す". Work's round-60 defect reproductions
 // (independent-restore / -crash / -crash-retry / -commit / -concurrency / -renderer-stop) are kept with the SAME fault
 // conditions and turned into safety requirements: whatever fails or stops, the committed stock, shopping list and
@@ -23,7 +24,7 @@ async function snap(page) {
     let photos = [];
     try { photos = await new Promise((ok, no) => { const out = [], c = db.transaction('photos').objectStore('photos').openCursor(); c.onsuccess = () => { const x = c.result; if (!x) { ok(out); return; } out.push([x.key, x.value && x.value.bytes ? Array.from(x.value.bytes) : x.value]); x.continue(); }; c.onerror = () => no(c.error); }); } finally { db.close(); }
     return { committed: await AtokoreJournal.readStored(), rev: meta.rev, undo: meta.undo ? { opId: meta.undo.opId, data: meta.undo.data } : null, post: meta.post ? meta.post.kind : null,
-      history: localStorage.getItem(HISTORY), legacyUndo: localStorage.getItem(UNDO_LS),
+      history: JSON.stringify((await AtokoreJournal.readHistory()).entries), legacyUndo: localStorage.getItem(UNDO_LS),
       wal: Object.keys(localStorage).filter(k => k.startsWith(KEY + ':wal:')).length,
       photos: photos.filter(([k]) => typeof k === 'string' && !k.startsWith('r61:stage:')).sort(), staged: photos.filter(([k]) => typeof k === 'string' && k.startsWith('r61:stage:')).length,
       state: document.documentElement.dataset.atkSaveState };
@@ -53,6 +54,8 @@ async function pick(page, f = file()) {
 const unchanged = (after, before) => { expect(after.committed).toEqual(before.committed); expect(after.rev).toBe(before.rev); expect(after.undo).toEqual(before.undo);
   expect(after.history).toBe(before.history); expect(after.photos).toEqual(before.photos); expect(after.post).toBeNull(); expect(after.wal).toBe(0); };
 
+test.describe('legacy storage import in isolation', () => {
+  test.use({ serviceWorkers: 'block' });
 test('migration: an older version\'s undo copy (localStorage) is imported once into the journal, never lost', async ({ page }) => {
   const s = await begin(page);
   expect(s.undo).toEqual({ opId: 'legacy', data: previousUndo.data });
@@ -61,6 +64,8 @@ test('migration: an older version\'s undo copy (localStorage) is imported once i
   expect((await snap(page)).undo).toEqual(s.undo);
   expect(page.__errors).toEqual([]);
 });
+});
+
 
 test('success: data, undo copy (the state before), history and photos are committed; reload does not apply twice', async ({ page }) => {
   const before = await begin(page);
@@ -101,15 +106,13 @@ for (const quota of [false, true]) test('WAL refusal' + (quota ? ' and every loc
     Storage.prototype.setItem = function (k, v) { if (k.startsWith(KEY + ':wal:') || quota) throw new DOMException('synthetic quota', 'QuotaExceededError'); return write.call(this, k, v); };
   }, { KEY, quota });
   await appConfirm(page, true);
-  // The restore is committed in IndexedDB; with every localStorage write refused, only the history is left to finish.
-  await expect(page.locator('#atkSafetyBanner')).toContainText(quota ? '変更履歴の反映が終わっていません' : '復元しました（保存を確定しました');
+  // Both state and history commit in IndexedDB, without using the WAL or display cache.
+  await expect(page.locator('#atkSafetyBanner')).toContainText('復元しました（保存を確定しました');
   const after = await snap(page);
   expect(after.committed).toEqual(restored);
   expect(after.undo.data).toEqual(before.committed);
-  if (quota) {
-    await expect(page.locator('#atkSafetyBanner')).toContainText('変更履歴の反映が終わっていません');
-    expect(after.post).toBe('restore'); expect(after.history).toBe(before.history);
-  } else expect(after.post).toBeNull();
+  expect(after.post).toBeNull();
+  expect(JSON.parse(after.history)).toEqual([{ title: 'synthetic new history' }]);
   await page.reload(); await ready(page);
   const resumed = await snap(page);
   expect(resumed.committed).toEqual(restored); expect(resumed.rev).toBe(after.rev);
@@ -165,27 +168,34 @@ test('cache write failure after the commit: the committed state is authoritative
   expect(JSON.parse(await page.evaluate(KEY => localStorage.getItem(KEY), KEY)).items.map(x => x.id)).toEqual([3]);
 });
 
-test('history save failure after the commit: told, kept as unfinished work, completed once at the next start', async ({ page }) => {
+test('a history store quota failure aborts the whole commit; retry after restart commits once', async ({ page }) => {
   const before = await begin(page);
   await pick(page);
-  await page.evaluate(HISTORY => { const w = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === HISTORY) throw new DOMException('synthetic quota', 'QuotaExceededError'); return w.call(this, k, v); }; }, HISTORY);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (v, k) {
+      if (k === 'history-v68') throw new DOMException('synthetic history quota', 'QuotaExceededError');
+      return put.apply(this, arguments);
+    };
+  });
   await appConfirm(page, true);
-  await expect(page.locator('#atkSafetyBanner')).toContainText('変更履歴の反映が終わっていません');
-  await expect(page.locator('html')).toHaveAttribute('data-atk-save-state', 'recovery');
-  await expect(page.locator('#atkSaveStopped')).toBeVisible();
-  let s = await snap(page);
-  expect(s.committed).toEqual(restored); expect(s.post).toBe('restore'); expect(s.history).toBe(before.history);
-  // A second restore is refused until this one is finished (never two unfinished restores).
-  await page.locator('#atkConfirm').waitFor({ state: 'hidden' });
+  await expect(page.locator('#atkSafetyBanner')).toContainText('何も変更していません');
+  await expect(page.locator('#atkSafetyBanner')).not.toContainText('復元しました');
+  unchanged(await snap(page), before);
   await page.reload(); await ready(page);
-  s = await snap(page);
-  expect(s.post).toBeNull(); expect(JSON.parse(s.history)).toEqual([{ title: 'synthetic new history' }]); expect(s.rev).toBe(before.rev + 1);
+  unchanged(await snap(page), before);
+  await pick(page); await appConfirm(page, true);
+  await expect(page.locator('#atkSafetyBanner')).toContainText('復元しました');
+  const s = await snap(page);
+  expect(s.post).toBeNull();
+  expect(JSON.parse(s.history)).toEqual([{ title: 'synthetic new history' }]);
+  expect(s.rev).toBe(before.rev + 1);
   expect(s.photos.filter(([k]) => k.startsWith('['))).toEqual([[JSON.stringify(['3', '卵', '個']), PHOTO]]);
   await expect(page.locator('#atkSaveStopped')).toBeHidden();
 });
 
 // Crashes, with the browser's own process stop (CDP Page.crash) while the page is paused at the given point.
-async function crashAt(page, context, point, kill = false) {
+async function crashAt(page, context, point) {
   const cdp = await context.newCDPSession(page);
   await cdp.send('Debugger.enable');
   await page.evaluate(({ point, PHOTO_DB }) => {
@@ -206,20 +216,16 @@ async function crashAt(page, context, point, kill = false) {
   // Before the start the page is closed by the browser while paused (Work's "closing the application target"); at the
   // other points its renderer is crashed (CDP Page.crash), as in Work's crash reproductions.
   if (point === 'before-start') { await page.close({ runBeforeUnload: false }); await confirm; return; }
-  if (kill) {   // Work's renderer-stop: the renderer processes are killed by the OS signal, not by DevTools.
-    const procs = (await (await page.context().browser().newBrowserCDPSession()).send('SystemInfo.getProcessInfo')).processInfo.filter(p => p.type === 'renderer');
-    const crashed = page.waitForEvent('crash'); for (const p of procs) process.kill(p.id, 'SIGKILL'); await crashed; await confirm; return;
-  }
-  const crashed = page.waitForEvent('crash');
-  void cdp.send('Page.crash').catch(() => {});
-  await crashed; await confirm;
+  // Both original crash cases now use the OS-level stop at their unchanged pause points.
+  await stopRenderer(page);
+  await confirm;
 }
 for (const [point, kill] of [['before-start', false], ['before-commit', false], ['before-commit', true], ['after-commit', false], ['after-commit', true]])
   test('process stop ' + point + (kill ? ' (renderer SIGKILL)' : '') + ': the next start shows either the whole old state or the whole restore, once', async ({ page, context, browserName }) => {
     test.skip(browserName !== 'chromium', 'CDP pause, Page.crash and renderer process ids exist only in Chromium');
     const before = await begin(page);
     await pick(page);
-    await crashAt(page, context, point, kill);
+    await crashAt(page, context, point);
     const observer = await context.newPage();
     await open(observer, null, { receiptExperimental: false }); await ready(observer);
     const after = await snap(observer);
@@ -275,11 +281,28 @@ test('undo pressed twice (two tabs): the state before is restored once; the seco
   for (const p of [page, b]) { await go(p, 'premium'); await p.locator('#atkBackupCard').click(); await p.locator('.atk-backup-undo').click(); await expect(p.locator('#atkConfirm')).toBeVisible(); }
   await Promise.all([appConfirm(page, true), appConfirm(b, true)]);
   await expect.poll(async () => (await snap(page)).rev).toBe(restoredSnap.rev + 1);
-  for (const p of [page, b]) await expect(p.locator('#atkSafetyBanner')).toContainText(/復元前の状態に戻しました|戻せる控えがありません|ほかの画面などで/);
+  await expect.poll(async () => (await snap(page)).post).toBeNull();
+  const accepted = '復元前の状態に戻しました（保存を確定しました）。';
+  const refused = [
+    '戻せる控えがありません',
+    '確認している間に、ほかの画面などで内容が保存されたため、復元前に戻す操作を中止しました',
+    '前回の復元の仕上げ（写真・変更履歴の反映）が終わっていないため、復元前に戻す操作を中止しました',
+  ];
+  const notices = await Promise.all([page, b].map(async p => {
+    const message = p.locator('#atkSafetyBanner .atk-safety-text');
+    await expect(message).toBeVisible();
+    return message.innerText();
+  }));
+  expect(notices.filter(t => t === accepted)).toHaveLength(1);
+  const refusal = notices.find(t => t !== accepted);
+  expect(refused.some(reason => refusal.startsWith(reason))).toBe(true);
+  expect(refusal).toContain('以前の「復元前に戻す」の控えもそのままです');
   const after = await snap(page);
   expect(after.committed).toEqual(before.committed);
   expect(after.rev).toBe(restoredSnap.rev + 1);
   expect(after.undo).toBeNull();
+  expect(after.post).toBeNull();
+  expect(after.history).toBe(before.history);
   expect(after.photos.filter(([k]) => k.startsWith('['))).toEqual(before.photos.filter(([k]) => k.startsWith('[')));
 });
 

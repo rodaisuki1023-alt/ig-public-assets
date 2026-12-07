@@ -1,220 +1,174 @@
-// 第65回 (統括 第64回 H64-1 / H64-2): the history of a restore and its generation mark, and a restore or backup while the
-// photo module is not available — on the real product in a real browser, with deterministic fault points.
-//   H64-1: the history (one localStorage key) and its generation mark (another key) cannot be written together. A write
-//          refused or cut between the two must never let a later retry overwrite what the person added to the history
-//          since, with Web Locks present, absent, refused or mixed, across tabs, after a crash and for data written by
-//          the previous version.
-//   H64-2: without the photo module (failed or late load, gone while the confirmation is open) a restore of a backup
-//          must not complete as if it had no photos; a backup saved without the photo module must say so.
-// Every case compares the stock, the undo copy, the photo BYTES, the history, the revision, the operation id and the
-// post record. Synthetic data only.
+// History and the journal commit atomically in v68. The v65 localStorage fault cases are
+// preserved at 2fff45e. These cases exercise the corresponding commit and post boundaries.
 const { test, expect } = require('@playwright/test');
 const { SEED_KEY, SEED, EGG_KEY, A_BYTES, dataA, FILE_A, HISTORY_BEFORE, HISTORY, KEY, fixture, harness, hit, result, tab, settled, snap,
   evidence, begin, undoInUi, withoutLocks, appConfirm, go, seedPhoto } = require('./r63-harness.cjs');
-const GEN = HISTORY + ':gen';
-const titles = s => JSON.parse(s.history || '[]').map(h => h.title);
+const { stopRenderer } = require('./renderer-stop.cjs');
+const titles = s => JSON.parse(s.history).map(h => h.title);
 const PERSON = 'person entry while pending';
 const addHistory = (p, title) => p.evaluate(t => window.AtokoreHistory.add(t, 'synthetic', 'other'), title);
 const noLocks = () => { Object.defineProperty(Navigator.prototype, 'locks', { configurable: true, get() { return undefined; } }); };
 const refusedLocks = () => { if (navigator.locks) navigator.locks.request = () => Promise.reject(new DOMException('synthetic refusal', 'SecurityError')); };
-// Fault on localStorage (the store of the history and of its generation mark):
-//   'all'       every write of the generation mark is refused (quota), until cleared;
-//   'afterBody' a write of the generation mark is refused once the history itself was written (the 統括 case: the
-//               history went in, its mark did not);
-//   'body'      every write of the history itself is refused (its mark may go in, the history does not);
-//   'stuckIntent' the intent mark goes in, then nothing more: the history, taking the intent back and removing it are
-//               all refused — the state a tab leaves when it ends between the intent and the history.
-async function storageFault(page, mode) {
-  await page.evaluate(([mode, hist, gen]) => {
-    if (!window.__lsReal) {
-      window.__lsReal = Storage.prototype.setItem;
-      Storage.prototype.setItem = function (k, v) {
-        const f = window.__lsFault;
-        const stuck = f && f.mode === 'stuckIntent' && ((k === f.gen && (f.genWrites = (f.genWrites || 0) + 1) > 1) || k === f.hist);
-        if (stuck || (f && this === localStorage && ((k === f.gen && (f.mode === 'all' || (f.mode === 'afterBody' && f.body))) || (k === f.hist && f.mode === 'body')))) {
-          f.refused = (f.refused || 0) + 1; throw new DOMException('synthetic quota', 'QuotaExceededError');
-        }
-        const r = window.__lsReal.call(this, k, v);
-        if (f && this === localStorage && k === f.hist) f.body = true;
-        return r;
-      };
-    }
-    if (!window.__lsRealRemove) {
-      window.__lsRealRemove = Storage.prototype.removeItem;
-      Storage.prototype.removeItem = function (k) {
-        const f = window.__lsFault;
-        if (f && f.mode === 'stuckIntent' && this === localStorage && k === f.gen) { f.refused = (f.refused || 0) + 1; throw new DOMException('synthetic failure', 'UnknownError'); }
-        return window.__lsRealRemove.call(this, k);
-      };
-    }
-    window.__lsFault = mode ? { mode, hist, gen, body: false } : null;
-  }, [mode, HISTORY, GEN]);
+
+async function pauseRestore(page, file = FILE_A) {
+  await page.evaluate(() => { window.__wrap('AtokoreProductPhotos', 'activateRestore', 'act'); window.__arm('act'); });
+  await page.evaluate(t => window.__prep(t), file);
+  await page.evaluate(() => window.__go());
+  await hit(page, 'act');
 }
-// A forced end of the tab: Page.crash in Chromium; WebKit has no CDP, so there the tab is closed at once (no unload
-// handlers). Either way nothing more is written by that tab after the fault.
-async function crash(page, context, browserName) {
-  if (browserName === 'chromium') { void (await context.newCDPSession(page)).send('Page.crash').catch(() => {}); await page.waitForEvent('crash'); }
-  else await page.close({ runBeforeUnload: false });
-}
-const refusedCount = page => page.evaluate(() => (window.__lsFault && window.__lsFault.refused) || 0);
-async function restoreUnderFault(page, mode) {
-  await storageFault(page, mode);
-  await page.evaluate(t => window.__prep(t), FILE_A); await page.evaluate(() => window.__go());
-  expect(await result(page)).toEqual({ ok: true });                                     // committed: the data is real
-  const refused = await refusedCount(page); await storageFault(page, null);
-  return refused;
-}
-// After the restart: the restore is finished, the person's entry is on top of the restored history, nothing else moved.
 function finishedWithPerson(after, before, top = [PERSON]) {
-  expect(after.committed).toEqual(dataA); expect(after.rev).toBe(before.rev + 1); expect(after.post).toBeNull();
-  expect(after.undoData).toEqual(before.committed); expect(after.live).toEqual({ [EGG_KEY]: A_BYTES });
-  expect(after.aside.map(([, v]) => v)).toEqual([SEED]); expect(after.staged).toEqual([]); expect(after.state).toBe('saved');
+  expect(after).toMatchObject({ committed: dataA, rev: before.rev + 1, post: null, undoData: before.committed,
+    live: { [EGG_KEY]: A_BYTES }, staged: [], state: 'saved' });
+  expect(after.aside.map(([, v]) => v)).toEqual([SEED]);
   expect(titles(after)).toEqual([...top, 'history A']);
 }
 
-// ---------------------------------------------------------------------------------------------------------------- H64-1
 for (const locks of ['present', 'none', 'refused', 'mixed']) {
-  test(`H64-1 [Web Locks ${locks}] the history went in, its generation mark was refused; the person adds to the history; the retry keeps it`, async ({ page, context }) => {
+  test(`H64-1 [Web Locks ${locks}] history commits before photos; finishing preserves additions and undo restores its captured history`, async ({ page, context }) => {
     if (locks === 'none') await withoutLocks(context);
     if (locks === 'refused') await context.addInitScript(refusedLocks);
-    if (locks === 'mixed') await page.addInitScript(noLocks);                         // this tab only; the restart tab has them
+    if (locks === 'mixed') await page.addInitScript(noLocks);
     const before = await begin(page);
-    const refused = await restoreUnderFault(page, 'afterBody');
-    const cut = await snap(page); evidence(`H64-1 afterBody cut [${locks}]`, before, { ...cut, refused });
-    expect(refused).toBeGreaterThan(0);
-    expect(cut.committed).toEqual(dataA); expect(cut.post).toMatchObject({ kind: 'restore', rev: before.rev + 1 }); expect(cut.state).toBe('recovery');
-    expect(cut.live).toEqual({ [EGG_KEY]: A_BYTES });
-    await addHistory(page, PERSON);
-    const c = await context.newPage(); await tab(c, null); await settled(c);           // the retry (a restart)
-    const after = await snap(c); evidence(`H64-1 afterBody retried [${locks}]`, cut, after);
-    finishedWithPerson(after, before);
-    await undoInUi(c); await expect(c.locator('#atkSafetyBanner')).toContainText('復元前の状態に戻しました');
-    expect(await snap(c)).toMatchObject({ committed: before.committed, rev: before.rev + 2, post: null, history: HISTORY_BEFORE, live: { [SEED_KEY]: SEED } });
+    const other = await context.newPage(); await tab(other, null); await settled(other);
+    await pauseRestore(page);
+    const cut = await snap(page);
+    const old = await page.evaluate(key => localStorage.getItem(key), HISTORY);
+    evidence(`H64-1 cut [${locks}]`, before, { ...cut, old });
+    expect(cut).toMatchObject({ committed: dataA, post: { kind: 'restore', rev: before.rev + 1 }, live: { [SEED_KEY]: SEED } });
+    expect(titles(cut)).toEqual(['history A']);
+    expect(old).toBe(HISTORY_BEFORE);
+    await expect(other.locator('html')).toHaveAttribute('data-atk-save-state', 'restore-pending');
+    await addHistory(other, PERSON);
+    await page.evaluate(() => window.__release('act'));
+    expect(await result(page)).toEqual({ ok: true });
+    finishedWithPerson(await snap(page), before);
+    await expect(other.locator('html')).toHaveAttribute('data-atk-save-state', 'saved');
+    await undoInUi(other);
+    await expect(other.locator('#atkSafetyBanner')).toContainText('復元前の状態に戻しました');
+    expect(await snap(other)).toMatchObject({ committed: before.committed, rev: before.rev + 2, post: null, history: HISTORY_BEFORE, live: { [SEED_KEY]: SEED } });
   });
 }
 
-test('H64-1 every write of the generation mark is refused (quota stays); the person adds to the history while pending; after recovery it is kept', async ({ page, context }) => {
+// Abort on the authoritative history step, both before and after the put request.
+async function abortHistory(page, when) {
+  await page.evaluate(when => {
+    const original = IDBObjectStore.prototype.put;
+    window.__releaseHistoryFault = () => { IDBObjectStore.prototype.put = original; };
+    IDBObjectStore.prototype.put = function (data, key) {
+      if (key !== 'history-v68') return original.apply(this, arguments);
+      if (when === 'before') { this.transaction.abort(); throw new DOMException('synthetic quota', 'QuotaExceededError'); }
+      const request = original.apply(this, arguments);
+      if (when === 'after') request.addEventListener('success', () => { this.transaction.abort(); });
+      return request;
+    };
+  }, when);
+}
+for (const point of ['before', 'after']) {
+  test(`H64-1 history write failure ${point} put aborts restore and leaves prior history, photos, and undo unchanged`, async ({ page }) => {
+    const before = await begin(page);
+    await abortHistory(page, point);
+    await page.evaluate(t => window.__prep(t), FILE_A);
+    await page.evaluate(() => window.__go());
+    expect(await result(page)).toEqual({ ok: false });
+    untouched(await snap(page), before);
+    await page.evaluate(() => window.__releaseHistoryFault());
+    await addHistory(page, PERSON);
+    expect(titles(await snap(page))).toEqual([PERSON, 'synthetic previous history']);
+    await page.evaluate(t => window.__prep(t), FILE_A);
+    await page.evaluate(() => window.__go());
+    expect(await result(page)).toEqual({ ok: true });
+    expect(titles(await snap(page))).toEqual(['history A']);
+    await undoInUi(page);
+    expect(titles(await snap(page))).toEqual([PERSON, 'synthetic previous history']);
+  });
+}
+test('H64-1 an ordinary add or clear whose history transaction aborts reports failure and changes nothing', async ({ page }) => {
   const before = await begin(page);
-  const refused = await restoreUnderFault(page, 'all');
-  const cut = await snap(page); evidence('H64-1 all refused cut', before, { ...cut, refused });
-  expect(cut.post).toMatchObject({ kind: 'restore', rev: before.rev + 1 }); expect(cut.state).toBe('recovery');
-  await addHistory(page, PERSON);
-  // A retry while the quota still refuses changes nothing the person sees as theirs.
-  await storageFault(page, 'all'); await page.evaluate(() => AtokoreDataSafety.rollForward()); await storageFault(page, null);
-  expect(titles(await snap(page))[0]).toBe(PERSON);
-  await page.reload(); await harness(page); await settled(page);
-  const after = await snap(page); evidence('H64-1 all refused retried', cut, after);
-  finishedWithPerson(after, before);
+  await abortHistory(page, 'after');
+  expect(await addHistory(page, PERSON)).toBe(false);
+  expect(await page.evaluate(() => AtokoreJournal.changeHistory(null))).toBe(false);
+  untouched(await snap(page), before);
+  await expect(page.locator('#atkSaveStopped')).toContainText('操作履歴を保存できませんでした');
+  await page.evaluate(() => window.__releaseHistoryFault());
+  expect(await addHistory(page, PERSON)).toBe(true);
+  expect(titles(await snap(page))).toEqual([PERSON, 'synthetic previous history']);
 });
 
-test('H64-1 crash between the history and its generation mark; the person adds to the history in another open tab; restart', async ({ page, context, browserName }) => {
+test('H64-1 after commit before finishing: a process stop and another tab addition survive restart', async ({ page, context, browserName }) => {
   const before = await begin(page);
-  const b = await context.newPage(); await tab(b, null); await settled(b);            // open before the crash
-  await restoreUnderFault(page, 'afterBody');
-  await crash(page, context, browserName);
-  const cut = await snap(b); evidence('H64-1 crash cut', before, cut);
-  expect(cut.post).toMatchObject({ kind: 'restore', rev: before.rev + 1 });
-  await addHistory(b, PERSON);
+  await pauseRestore(page);
+  if (browserName === 'chromium') await stopRenderer(page);
+  else await page.close({ runBeforeUnload: false });
   const c = await context.newPage(); await tab(c, null); await settled(c);
-  const after = await snap(c); evidence('H64-1 crash restarted', cut, after);
-  finishedWithPerson(after, before);
+  await addHistory(c, PERSON);
+  await c.reload(); await harness(c); await settled(c);
+  finishedWithPerson(await snap(c), before);
 });
-
-test('H64-1 without Web Locks two tabs finish the same restore at once, the person added to the history while it was pending; checked once, written once', async ({ page, context }) => {
+test('H64-1 two finishers without Web Locks and two concurrent additions preserve both entries', async ({ page, context }) => {
   await withoutLocks(context);
   const before = await begin(page);
   const b = await context.newPage(); await tab(b, null); await settled(b);
-  await page.evaluate(() => { window.__wrap('AtokoreProductPhotos', 'activateRestore', 'act'); window.__arm('act'); });
-  await page.evaluate(t => window.__prep(t), FILE_A); await page.evaluate(() => window.__go()); await hit(page, 'act');
+  await pauseRestore(page);
   await b.evaluate(() => { window.__wrap('AtokoreProductPhotos', 'activateRestore', 'actb'); window.__arm('actb'); window.__rf = AtokoreDataSafety.rollForward(); });
-  await hit(b, 'actb');                                                                 // both workers hold the same record
-  await addHistory(b, PERSON);
+  await hit(b, 'actb');
+  const added = await Promise.all([addHistory(b, PERSON), addHistory(page, 'second person entry')]);
+  expect(added).toEqual([true, true]);
   await Promise.all([page.evaluate(() => window.__release('act')), b.evaluate(() => window.__release('actb'))]);
-  expect(await result(page)).toEqual({ ok: true }); const other = await b.evaluate(() => window.__rf);
-  const after = await snap(page); evidence('H64-1 two workers', before, { ...after, other });
-  finishedWithPerson(after, before);
-  expect(titles(await snap(b))).toEqual([PERSON, 'history A']);
+  expect(await result(page)).toEqual({ ok: true }); await b.evaluate(() => window.__rf);
+  const after = await snap(page);
+  const top = titles(after).slice(0, 2);
+  expect([...top].sort()).toEqual([PERSON, 'second person entry'].sort());
+  finishedWithPerson(after, before, top);
 });
-
-test('H64-1 without Web Locks a worker paused before the generation check, after another tab finished the record and the person added to the history, changes nothing', async ({ page, context }) => {
+test('H64-1 delayed finisher, after another tab completed and the person added history, changes nothing', async ({ page, context }) => {
   await withoutLocks(context);
   const before = await begin(page);
-  await page.evaluate(() => { window.__wrap('AtokoreProductPhotos', 'activateRestore', 'act'); window.__arm('act'); });
-  await page.evaluate(t => window.__prep(t), FILE_A); await page.evaluate(() => window.__go()); await hit(page, 'act');
-  const b = await context.newPage(); await tab(b, null); await settled(b);            // b finishes the record
-  expect(await snap(b)).toMatchObject({ post: null, history: JSON.stringify([{ title: 'history A' }]) });
-  await addHistory(b, PERSON);
-  await page.evaluate(() => window.__release('act')); expect(await result(page)).toEqual({ ok: true });
-  const after = await snap(page); evidence('H64-1 delayed check', before, after);
-  finishedWithPerson(after, before);
-});
-
-test('H64-1 migration: a restore left pending by the previous version (no history base, no generation mark); the person adds to the history; this version finishes it', async ({ page, context, browserName }) => {
-  const before = await begin(page);
+  await pauseRestore(page);
   const b = await context.newPage(); await tab(b, null); await settled(b);
-  // As 0087bda wrote it: the post record has no history base.
-  await page.evaluate(() => { const real = window.AtokoreJournal; window.AtokoreJournal = { ...real, restoreWhole: req => { if (req.post) delete req.post.historyBase; return real.restoreWhole(req); } }; });
-  await page.evaluate(() => { window.__wrap('AtokoreProductPhotos', 'activateRestore', 'act'); window.__arm('act'); });
-  await page.evaluate(t => window.__prep(t), FILE_A); await page.evaluate(() => window.__go()); await hit(page, 'act');
-  await page.evaluate(g => localStorage.removeItem(g), GEN);
-  await crash(page, context, browserName);
   await addHistory(b, PERSON);
-  const c = await context.newPage(); await tab(c, null); await settled(c);
-  const after = await snap(c); evidence('H64-1 migration', before, after);
-  finishedWithPerson(after, before);
+  await page.evaluate(() => window.__release('act'));
+  expect(await result(page)).toEqual({ ok: true });
+  finishedWithPerson(await snap(page), before);
 });
-
-test('H64-1 the undo of a restore: its history went in, its generation mark was refused; the person adds to the history; the retry keeps it', async ({ page, context }) => {
+test('H64-1 undo history abort leaves the prior restore intact; later undo and addition survive reload', async ({ page }) => {
   const before = await begin(page);
-  await page.evaluate(t => window.__prep(t), FILE_A); await page.evaluate(() => window.__go()); expect(await result(page)).toEqual({ ok: true });
-  await addHistory(page, 'person after the restore');                                  // undone with the restore (as the dialog says)
-  await storageFault(page, 'afterBody');
+  await page.evaluate(t => window.__prep(t), FILE_A);
+  await page.evaluate(() => window.__go());
+  expect(await result(page)).toEqual({ ok: true });
+  const restored = await snap(page);
+  await abortHistory(page, 'after');
   await undoInUi(page);
-  await expect.poll(() => refusedCount(page)).toBeGreaterThan(0); await storageFault(page, null);
-  const cut = await snap(page); evidence('H64-1 undo cut', before, cut);
-  expect(cut.post).toMatchObject({ kind: 'undo', rev: before.rev + 2 }); expect(cut.committed).toEqual(before.committed);
+  await expect(page.locator('#atkSafetyBanner')).toContainText('何も変更していません');
+  untouched(await snap(page), restored);
+  await page.locator('.atk-safety-close').click();
+  await page.locator('#sheet .close').click();
+  await page.evaluate(() => window.__releaseHistoryFault());
+  await undoInUi(page);
+  await expect(page.locator('#atkSafetyBanner')).toContainText('復元前の状態に戻しました');
   await addHistory(page, PERSON);
-  const c = await context.newPage(); await tab(c, null); await settled(c);
-  const after = await snap(c); evidence('H64-1 undo retried', cut, after);
-  expect(after).toMatchObject({ committed: before.committed, rev: before.rev + 2, post: null, live: { [SEED_KEY]: SEED }, staged: [], state: 'saved' });
-  expect(titles(after)).toEqual([PERSON, 'synthetic previous history']);
+  await page.reload(); await harness(page); await settled(page);
+  expect(await snap(page)).toMatchObject({ committed: before.committed, rev: before.rev + 2, post: null, live: { [SEED_KEY]: SEED }, staged: [], state: 'saved' });
+  expect(titles(await snap(page))).toEqual([PERSON, 'synthetic previous history']);
 });
-
-test('H64-1 the history itself was refused (its mark may have gone in); the person adds to the history; the retry writes the restored history once and keeps the entry', async ({ page, context }) => {
-  const before = await begin(page);
-  const refused = await restoreUnderFault(page, 'body');
-  const cut = await snap(page); evidence('H64-1 body refused cut', before, { ...cut, refused });
-  expect(refused).toBeGreaterThan(0); expect(cut.post).toMatchObject({ kind: 'restore', rev: before.rev + 1 }); expect(cut.history).toBe(HISTORY_BEFORE);
-  await addHistory(page, PERSON);
-  const c = await context.newPage(); await tab(c, null); await settled(c);
-  const after = await snap(c); evidence('H64-1 body refused retried', cut, after);
-  finishedWithPerson(after, before);
-});
-
-test('H64-1 a tab ended after the intent mark and before the history (the intent stays); the person adds to the history; the retry still writes the restored history and keeps the entry', async ({ page, context, browserName }) => {
-  const before = await begin(page);
-  const b = await context.newPage(); await tab(b, null); await settled(b);
-  const refused = await restoreUnderFault(page, 'stuckIntent');
-  await crash(page, context, browserName);
-  const cut = await snap(b); evidence('H64-1 stuck intent cut', before, { ...cut, refused, mark: await b.evaluate(g => localStorage.getItem(g), GEN) });
-  expect(refused).toBeGreaterThan(0); expect(cut.post).toMatchObject({ kind: 'restore', rev: before.rev + 1 }); expect(cut.history).toBe(HISTORY_BEFORE);
-  expect(JSON.parse(await b.evaluate(g => localStorage.getItem(g), GEN))).toMatchObject({ rev: before.rev + 1 });
-  await addHistory(b, PERSON);
-  const c = await context.newPage(); await tab(c, null); await settled(c);
-  const after = await snap(c); evidence('H64-1 stuck intent restarted', cut, after);
-  finishedWithPerson(after, before);
-});
-
-test('H64-1 the history went in, its mark was refused, then the person cleared the history: the retry never brings the restored entries back', async ({ page, context }) => {
-  const before = await begin(page);
-  await restoreUnderFault(page, 'afterBody');
-  const cut = await snap(page); expect(titles(cut)).toEqual(['history A']); expect(cut.post).toMatchObject({ kind: 'restore' });
-  await page.evaluate(h => localStorage.setItem(h, '[]'), HISTORY);                    // as 「操作履歴をすべて消去」 writes it
-  const c = await context.newPage(); await tab(c, null); await settled(c);
-  const after = await snap(c); evidence('H64-1 cleared after the write', cut, after);
-  expect(after).toMatchObject({ committed: dataA, rev: before.rev + 1, post: null, history: '[]', live: { [EGG_KEY]: A_BYTES }, staged: [], state: 'saved' });
-});
-
+for (const common of [true, false]) {
+  test(`R66-${common ? 'A' : 'B'}: clear during pending post wins after a restart, with a visible reason`, async ({ page, context }) => {
+    const before = await begin(page);
+    const b = await context.newPage(); await tab(b, null); await settled(b);
+    const file = JSON.parse(FILE_A);
+    if (common) file.history.unshift(...JSON.parse(HISTORY_BEFORE));
+    await pauseRestore(page, JSON.stringify(file));
+    await expect(b.locator('html')).toHaveAttribute('data-atk-save-state', 'restore-pending');
+    await b.evaluate(() => window.openAtokoreHistory());
+    await b.getByRole('button', { name: '操作履歴を消去', exact: true }).click();
+    await appConfirm(b, true);
+    expect(titles(await snap(b))).toEqual([]);
+    await page.close({ runBeforeUnload: false });
+    const c = await context.newPage(); await tab(c, null); await settled(c);
+    await expect(c.locator('#atkSafetyBanner')).toContainText('仕上げ中に操作履歴を消去したため');
+    expect(await snap(c)).toMatchObject({ committed: dataA, rev: before.rev + 1, post: null, history: '[]',
+      live: { [EGG_KEY]: A_BYTES }, staged: [], state: 'saved' });
+  });
+}
 test('control: ordinary history updates around a restore, its undo and a restart, no fault', async ({ page }) => {
   const before = await begin(page);
   await addHistory(page, 'person before');
@@ -333,9 +287,11 @@ test('H64-2 a backup saved while the photo module is not available says that it 
   await page.locator('.atk-backup-primary').click();
   const file = JSON.parse(await (await download).createReadStream().then(s => new Promise((ok, no) => { const c = []; s.on('data', d => c.push(d)); s.on('end', () => ok(Buffer.concat(c).toString('utf8'))); s.on('error', no); })));
   const text = await page.locator('#atkSafetyBanner').innerText();
-  evidence('H64-2 export without module', null, { banner: text, photos: file.photos, items: file.data.items.length });
-  expect(file.data.items.length).toBeGreaterThan(0);                                   // the data is still saved
-  expect(text).toContain('写真の機能を読み込めなかったため');
+  evidence('H64-2 export without module', null, { banner: text, photos: file.backup.photos, items: file.backup.data.items.length });
+  expect(file.backup.data.items.length).toBeGreaterThan(0);                                   // the data is still saved
+  expect(text).toMatch(/^写真は含まれていません/);
+  expect(file).toMatchObject({ app: 'atokore-partial-backup', format: 3, photoCompleteness: 'partial' });
+  expect((await download).suggestedFilename()).toMatch(/photos-incomplete/);
   expect(text).not.toMatch(/写真0枚を含みます/);
   expect(await page.locator('#atkSafetyBanner').getAttribute('data-kind')).toBe('error');
 });

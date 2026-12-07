@@ -1,3 +1,4 @@
+const { stopRenderer } = require('./renderer-stop.cjs');
 // 第63回: deterministic fault injection around the restore photo staging and its post-commit work, on the real product
 // in a real browser (統括 第62回 H62-1 / H62-2, the cases beyond r63-stage-post-race.spec.cjs):
 //   - a missing staged set never completes the restore silently, and the person has a safe way out;
@@ -58,14 +59,14 @@ test('photo-missing: the staged set of a committed restore is gone — the resto
   expect(await other.evaluate(() => document.documentElement.dataset.atkSaveState)).toBe('recovery');
   // The person changes the history while it is pending: the later finish never overwrites it.
   const PERSON = JSON.stringify([{ title: 'person edit while pending' }]);
-  await page.evaluate(([k, v]) => localStorage.setItem(k, v), [HISTORY, PERSON]);
+  await page.evaluate(v => AtokoreJournal.changeHistory(JSON.parse(v)[0]), PERSON);
   // A restart keeps it pending and shown.
   await page.reload(); await harness(page); await settled(page);
   expect(await snap(page)).toMatchObject({ post: { kind: 'restore', rev: before.rev + 1 }, state: 'recovery', live: { [SEED_KEY]: SEED } });
   await page.locator('.atk-save-stopped-finish').click(); await appConfirm(page, true);
   await expect(page.locator('#atkSafetyBanner')).toContainText('復元の仕上げを終えました');
   const finished = await snap(page); evidence('photo-missing finished', stopped, finished);
-  expect(finished).toMatchObject({ committed: dataA, rev: before.rev + 1, post: null, history: PERSON, live: { [SEED_KEY]: SEED }, staged: [], state: 'saved', undoOp: op });
+  expect(finished).toMatchObject({ committed: dataA, rev: before.rev + 1, post: null, history: JSON.stringify([...JSON.parse(PERSON), ...JSON.parse(HISTORY_A)]), live: { [SEED_KEY]: SEED }, staged: [], state: 'saved', undoOp: op });
   await expect(page.locator('.atk-save-stopped-finish')).toBeHidden();
   // 復元前に戻す leaves the earlier photo as it is (it was never set aside) and brings back the data and history.
   await undoInUi(page); await expect(page.locator('#atkSafetyBanner')).toContainText('復元前の状態に戻しました');
@@ -185,18 +186,15 @@ test('quota while the photos are moved in: the commit stays, the post-commit wor
 // r65-history-photo); a renderer SIGKILL needs Chromium's process ids and is not run in WebKit.
 async function forcedEnd(page, context, browserName) {
   if (browserName !== 'chromium') return page.close({ runBeforeUnload: false });
-  const crashed = page.waitForEvent('crash');
-  void (await context.newCDPSession(page)).send('Page.crash').catch(() => {});
-  await crashed;
+  await stopRenderer(page);
 }
 
 for (const kill of [false, true])
-  test('crash after the commit, before the photos are moved in' + (kill ? ' (renderer SIGKILL)' : ' (Page.crash)') + ': the next start completes the same restore once', async ({ page, context, browserName }) => {
+  test('crash after the commit, before the photos are moved in' + (kill ? ' (renderer SIGKILL)' : ' (renderer SIGKILL, original CDP case)') + ': the next start completes the same restore once', async ({ page, context, browserName }) => {
     test.skip(kill && browserName !== 'chromium', 'renderer process ids exist only in Chromium (CDP)');
     const before = await begin(page);
     const op = await committedAndPaused(page);
-    if (kill) { const crashed = page.waitForEvent('crash'); const procs = (await (await context.browser().newBrowserCDPSession()).send('SystemInfo.getProcessInfo')).processInfo.filter(p => p.type === 'renderer'); for (const p of procs) process.kill(p.id, 'SIGKILL'); await crashed; }
-    else await forcedEnd(page, context, browserName);
+    await forcedEnd(page, context, browserName);
     const c = await context.newPage(); await tab(c, null); await settled(c);
     const after = await snap(c); evidence('crash after commit' + (kill ? ' SIGKILL' : ''), before, after);
     expect(after).toMatchObject({ committed: dataA, rev: before.rev + 1, post: null, history: HISTORY_A, live: { [EGG_KEY]: A_BYTES }, staged: [], state: 'saved' });
@@ -244,11 +242,11 @@ test('H62-2 without Web Locks: a delayed worker that already moved its photos in
   expect(await snap(b)).toMatchObject({ committed: dataA, post: null, history: HISTORY_A, live: { [EGG_KEY]: A_BYTES } });
   await b.evaluate(t => window.__prep(t), FILE_NOHIST); await b.evaluate(() => window.__go()); expect(await result(b)).toEqual({ ok: true });
   const PERSON = JSON.stringify([{ title: 'person edit after the newer restore' }]);
-  await b.evaluate(([k, v]) => localStorage.setItem(k, v), [HISTORY, PERSON]);
+  await b.evaluate(v => AtokoreJournal.changeHistory(JSON.parse(v)[0]), PERSON);
   await page.evaluate(() => window.__release('after-act')); expect(await result(page)).toEqual({ ok: true });
   const after = await snap(page); evidence('H62-2 history fence, newer restore without history', before, after);
   expect(after.committed).toEqual(dataN); expect(after.rev).toBe(before.rev + 2); expect(after.post).toBeNull(); expect(after.undoData).toEqual(dataA);
-  expect(after.history).toBe(PERSON);                                                                                          // never rolled back to A's
+  expect(after.history).toBe(JSON.stringify([...JSON.parse(PERSON), ...JSON.parse(HISTORY_A)]));                                                                                          // never rolled back to A's
   expect(after.live).toEqual({}); expect(after.aside.map(([, v]) => v)).toEqual([A_BYTES]); expect(after.staged).toEqual([]);
   expect(after.state).toBe('saved');
 });

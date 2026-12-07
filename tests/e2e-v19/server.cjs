@@ -19,13 +19,18 @@ fs.cpSync(path.join(repo, 'atokore-live-v125'), site, { recursive: true });
 fs.writeFileSync(path.join(site, 'family.js'), '/* e2e production stand-in: family sync disabled */\n');
 // The actual production build does not load the trial's new sharing backend.
 fs.writeFileSync(path.join(site, 'household-config-v37.js'), 'window.ATOKORE_HOUSEHOLD_CONFIG = null;\n');
-execFileSync('python3', ['-I', path.join(repo, 'scripts/atokore/build-preview.py'), path.join(repo, 'atokore-live-v125'), path.join(site, 'preview-baby-v19'), '19'], { stdio: 'inherit' });
+execFileSync('python3', ['-B', '-I', path.join(repo, 'scripts/atokore/build-preview.py'), path.join(repo, 'atokore-live-v125'), path.join(site, 'preview-baby-v19'), '19'], { stdio: 'inherit' });
 // v51 第12回 (local trial only): E2E_BUNDLE=chunks|single|inline serves the preview as the bundle prototype
 // (scripts/atokore/bundle-proto.cjs) so the same tests run against it. Unset (the default, and CI): unchanged.
 if (process.env.E2E_BUNDLE) {
   const preview = path.join(site, 'preview-baby-v19'), tmp = preview + '.bundle';
   execFileSync(process.execPath, [path.join(repo, 'scripts/atokore/bundle-proto.cjs'), preview, tmp, '--mode=' + process.env.E2E_BUNDLE, ...(process.env.E2E_BUNDLE_CSS === '1' ? ['--css=1'] : []), ...(process.env.E2E_ACORN ? ['--acorn=' + process.env.E2E_ACORN] : [])], { stdio: 'inherit' });
   fs.rmSync(preview, { recursive: true, force: true }); fs.renameSync(tmp, preview);
+}
+
+// Optional pinned old builds for migration tests on the same origin. They remain in their own SW scopes.
+if (process.env.E2E_LEGACY_ROOT) {
+  fs.cpSync(process.env.E2E_LEGACY_ROOT, path.join(root, 'legacy-r68'), { recursive: true });
 }
 
 // v51 第14回: the isolated drafts (free tools, demand validation mocks) at /drafts/, laid out like the

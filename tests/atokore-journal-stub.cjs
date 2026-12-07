@@ -6,12 +6,13 @@
 function journalStub(w, initial, { undo = null, fail = null } = {}) {
   const clone = v => JSON.parse(JSON.stringify(v));
   const db = { rev: 1, data: clone(initial), undo: undo ? clone(undo) : null, post: null, applied: new Set(), revoked: new Set() };
+  db.history = JSON.parse(w.localStorage.getItem('atokoreHistoryV1') || '[]');
   const listeners = new Set();
   const calls = { restore: 0, undo: 0, finish: 0 };
   const err = code => Object.assign(new Error(code), { code });
   function adopt(next) { w.items = next.items; w.buys = next.buys; w.routines = next.routines;
     try { w.localStorage.setItem('atokoreTrialV4', JSON.stringify(next)); } catch (e) { /* the display copy only */ } }
-  function whole(kind, { opId, data, ifRev, undoId, undo: u, post }) {
+  function whole(kind, { opId, data, ifRev, undoId, undo: u, post, history }) {
     if (db.applied.has(opId)) return { already: true, rev: db.rev, data: clone(db.data) };
     if (db.revoked.has(opId)) throw err('revoked');
     if (typeof fail === 'function') { const code = fail(kind); if (code) throw err(code); }
@@ -21,8 +22,13 @@ function journalStub(w, initial, { undo = null, fail = null } = {}) {
     const before = clone(db.data), prior = db.undo;
     db.rev += 1; db.applied.add(opId);
     db.data = kind === 'restore' ? clone(data) : clone(prior.data);
-    if (kind === 'restore') db.undo = { ...clone(u), opId, data: before };
-    else db.undo = null;
+    if (kind === 'restore') {
+      db.undo = { ...clone(u), opId, data: before, historyV68: clone(db.history) };
+      if (Array.isArray(history)) db.history = clone(history);
+    } else {
+      if (Array.isArray(prior.historyV68)) db.history = clone(prior.historyV68);
+      db.undo = null;
+    }
     db.post = kind === 'restore' ? { ...clone(post), kind, opId } : { kind, opId, undoOf: prior.opId, photos: prior.photos === 'none' ? 'none' : 'undo', ...(prior.historyCaptured ? { history: prior.history ?? null } : {}) };
     adopt(clone(db.data));
     return { rev: db.rev, data: clone(db.data), post: clone(db.post) };
@@ -30,6 +36,7 @@ function journalStub(w, initial, { undo = null, fail = null } = {}) {
   const api = {
     ready: Promise.resolve(true), active: () => true, failed: () => false, initializing: () => false, pendingCount: () => 0,
     committedRev: () => db.rev, committedData: () => clone(db.data), capture: () => true,
+    history: () => clone(db.history),
     wholeRev: async () => db.rev,
     restoreWhole: async req => { calls.restore++; return whole('restore', req); },
     undoWhole: async req => { calls.undo++; return whole('undo', req); },

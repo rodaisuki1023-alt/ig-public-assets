@@ -4,7 +4,7 @@ const path = require('node:path');
 const APP = '/ig-public-assets/preview-baby-v19/';
 const KEY = 'atokorePreviewTrialV19';
 const HISTORY = 'atokorePreviewHistoryV19';
-const screenDir = process.env.E2E_SCREEN_DIR || path.join(__dirname, 'screenshots');
+const screenDir = process.env.E2E_SCREEN_DIR || path.join(require('node:os').tmpdir(), 'atokore-e2e-screens');
 
 // Seed storage once per test (sessionStorage guard survives reloads in the same tab).
 async function seed(page, entries) {

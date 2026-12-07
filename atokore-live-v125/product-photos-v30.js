@@ -409,7 +409,10 @@ async function exportPhotos(list){
  const photos=[];let missing=0;
  for(const item of list){
   let bytes=null;
-  try{const r=await readRecord(key(item));if(r&&!r.removed&&recordBlob(r))bytes=r.bytes}catch(_){}
+  try{
+   const r=await readRecord(key(item));
+   if(r&&!r.removed){if(recordBlob(r))bytes=r.bytes;else{missing++;continue}}
+  }catch(_){missing++;continue}
   if(!bytes&&item.photoPath&&root.AtokoreHousehold?.homeState?.().joined&&root.AtokoreHousehold?.photoSharingEnabled?.()===true){
    try{const blob=await root.AtokoreHousehold.fetchPhoto(item.id,item.photoPath);if(blob&&validBlob(blob))bytes=new Uint8Array(await blob.arrayBuffer())}catch(_){missing++;continue}
   }

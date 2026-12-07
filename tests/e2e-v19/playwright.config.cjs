@@ -8,13 +8,18 @@ const port = Number(process.env.E2E_PORT || 4719);
 process.env.E2E_PORT = String(port);
 const hhPort = Number(process.env.E2E_HH_PORT || 4720);
 process.env.E2E_HH_PORT = String(hhPort);
-process.env.E2E_SITE_ROOT = process.env.E2E_SITE_ROOT || path.join(os.tmpdir(), 'atokore-e2e-site');
+const fs = require('node:fs');
+const runRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'atokore-e2e-'));
+process.env.E2E_SITE_ROOT ||= path.join(runRoot, 'site');
+process.env.E2E_SCREEN_DIR ||= path.join(runRoot, 'screens');
+process.env.PYTHONDONTWRITEBYTECODE = '1';
 const chromiumLaunch = process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {};
 // E2E_TZ runs the browsers in another time zone (e.g. Asia/Tokyo; Work tests in Japan, CI runs in UTC).
 const iphone = { isMobile: true, hasTouch: true, deviceScaleFactor: 2, locale: 'ja-JP', ...(process.env.E2E_TZ ? { timezoneId: process.env.E2E_TZ } : {}) };
 
 module.exports = defineConfig({
   testDir: __dirname,
+  outputDir: process.env.E2E_OUTPUT_DIR || path.join(runRoot, 'test-results'),
   testMatch: /.*\.spec\.cjs/,
   timeout: 60000,
   fullyParallel: false,

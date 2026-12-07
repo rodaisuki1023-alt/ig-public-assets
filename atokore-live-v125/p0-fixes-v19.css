@@ -53,15 +53,11 @@ body .atk-edit-form{clear:both;padding-top:4px}
 }
 #atkSafetyBanner[data-kind="info"]{background:#F4FAF6;color:#265C40;border-color:#BFDCCB}
 #atkSafetyBanner.on{display:flex}
-#atkSafetyBanner .atk-safety-text{flex:1;min-width:0}
-/* 第59回 (UX P2): 44px close button; the warning wraps its buttons under the text on narrow screens / large text. */
-#atkSafetyBanner{flex-wrap:wrap}
-#atkSafetyBanner .atk-safety-text{flex:1 1 12em}
+#atkSafetyBanner .atk-safety-body{flex:1;min-width:0;max-height:calc(100dvh - 46px - env(safe-area-inset-top,0px));overflow-y:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+#atkSafetyBanner .atk-safety-text{display:block}
 #atkSafetyBanner .atk-safety-close{flex:0 0 auto;min-height:44px;min-width:44px;padding:0 12px;border:0;border-radius:10px;background:#ffffffb3;color:inherit;font-weight:800}
-#atkSafetyBanner .atk-safety-action{flex:1 0 auto;min-height:44px;padding:0 14px;border:1.5px solid currentColor;border-radius:10px;background:#fff;color:inherit;font:inherit;font-weight:800}
+#atkSafetyBanner .atk-safety-action{min-height:44px;max-width:100%;margin-top:8px;padding:0 14px;border:1.5px solid currentColor;border-radius:10px;background:#fff;color:inherit;font:inherit;font-weight:800;white-space:normal;overflow-wrap:anywhere}
 #atkSafetyBanner .atk-safety-action[hidden]{display:none}
-/* 第65回: a long notice at 320 px / large text never pushes its buttons off the screen; it scrolls inside itself. */
-#atkSafetyBanner{max-height:calc(100vh - 20px - env(safe-area-inset-top,0px));max-height:calc(100dvh - 20px - env(safe-area-inset-top,0px));overflow-y:auto;overscroll-behavior:contain}
 
 /* 第61回 (Muse B-1): the save-stopped warning sits in the page flow at the top of the content (pushes, never covers). */
 .atk-save-stopped{margin:10px 12px 4px;padding:12px 14px;border-radius:14px;background:#FFF1EE;color:#8A2F22;border:1.5px solid #E7B5A9;font-size:13px;line-height:1.55;font-weight:700;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
