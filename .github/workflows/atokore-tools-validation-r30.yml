@@ -68,6 +68,7 @@ jobs:
       - name: Install pinned test tools
         run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 acorn@8.18.0 jpeg-js@0.4.4
       - name: Bundled ordinary regression, including free tools and demand validation
+        shell: bash
         env:
           E2E_BUNDLE: chunks
           E2E_BUNDLE_CSS: '1'

@@ -237,6 +237,7 @@ jobs:
       - name: Install browser test tools
         run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 jpeg-js@0.4.4 acorn@8.18.0
       - name: Source browser regression
+        shell: bash
         env:
           BROWSER: ${{ matrix.browser }}
           PART: ${{ matrix.part }}
@@ -298,6 +299,7 @@ jobs:
       - name: Install browser test tools
         run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 jpeg-js@0.4.4 acorn@8.18.0
       - name: WebKit repeated Work reproductions
+        shell: bash
         env:
           PART: ${{ matrix.part }}
           E2E_SCREEN_DIR: ${{ runner.temp }}/repeat/screens
