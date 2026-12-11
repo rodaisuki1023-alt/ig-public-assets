@@ -248,11 +248,13 @@ jobs:
           case "$PART" in
             legacy)
               export E2E_LEGACY_ROOT="$RUNNER_TEMP/legacy-previews"
+              # Checkout and browser container can use different UIDs; trust only this checkout.
+              legacy_git=(git -c "safe.directory=$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE")
               for rev in 8fe77870afd1f2295063d7a7c9e0058bd627b641 a055ecbd18bc0e4e76df4e7e4a5fe94512e18cd9 0087bda030cf906a5e51517388c5ecdcb7c51ed3 2fff45ef046cf6158ed00e2a51f1c192ea4f63d3; do
-                short="$(git rev-parse --short=7 "$rev")"
+                short="$("${legacy_git[@]}" rev-parse --short=7 "$rev")"
                 source="$RUNNER_TEMP/legacy-source/$short"
                 mkdir -p "$source"
-                git archive "$rev" atokore-live-v125 scripts/atokore/build-preview.py | tar -x -C "$source"
+                "${legacy_git[@]}" archive "$rev" atokore-live-v125 scripts/atokore/build-preview.py | tar -x -C "$source"
                 python3 -B -I "$source/scripts/atokore/build-preview.py" "$source/atokore-live-v125" "$E2E_LEGACY_ROOT/$short" 19
               done
               "${pw[@]}" r68-mixed-history.spec.cjs

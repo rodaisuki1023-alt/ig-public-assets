@@ -250,35 +250,66 @@ root.addEventListener?.('pageshow',()=>applyConfirmedRepairs());
 // 第61回 (Muse C-1): a fast double tap on 「✓ 買った」 must buy once. After the first tap the row leaves the list and the
 // undo bar / last-purchase panel or the next row's 「買った」 can land under the same finger, so the second tap undid the
 // purchase or bought another product (reproduced at 80/250/500 ms on L). For a short time after a purchase, a second
-// pointer activation on the SAME spot is not delivered, touch or mouse: a discrete mouse click 500-800 ms later is
-// indistinguishable from the tail of a double tap, and the undo bar sits exactly there (第69回: the earlier rule
-// suppressed only detail 2+ mouse clicks, so a discrete click inside the window still undid the purchase).
-// Keyboard and assistive-technology activations (detail 0) still act at once, other places on the screen still work,
-// and a deliberate tap after the guard (buying the next row, or 元に戻す) works as before. The guard is longer than
-// the 500 ms double tap Muse measured, short enough not to feel like a lock; the undo bar stays for 20 s, so a
-// deliberate undo right after the window still lands.
-const TAP_GUARD_MS=800,TAP_GUARD_PX=48;
-let tapNow=null,tapGuard=null,lastTouch=0;
+// pointer activation on the SAME spot is not delivered, touch or mouse. Keyboard and assistive-technology activations
+// (detail 0) still act at once, other places on the screen still work, and a deliberate tap after the guard (buying the
+// next row, or 元に戻す) works as before. The guard is longer than the 500 ms double tap Muse measured, short enough
+// not to feel like a lock; the undo bar stays for 20 s, so a deliberate undo right after the window still lands.
+// 第76回 refined how "the same spot" is judged (press origin and pointer travel, guarded controls only); see below.
+// 第76回: the guard now separates the tail of a double tap from a deliberate press by WHERE the press
+// started, not by time and radius alone. Measured in a real browser (390x844): the 「買った」 button centre
+// and the undo bar's 元に戻す centre are only 28 px apart, and a deliberate press on 元に戻す lands 82 ms
+// after the purchase click, so an 800 ms / 48 px blanket block also swallowed deliberate undos, next
+// purchases and unrelated controls (23 CI tests). A double tap's tail presses the SAME spot again
+// (distance ~0, and for a mouse no pointer travel), while a deliberate press aims at another button:
+// its press starts 28 px away (the neighbouring button centre) and a mouse travels to get there.
+// The block therefore applies only to the two controls a tail can harm (the bar's 元に戻す and the
+// purchase buttons), only when the press began within a small radius of the purchase spot (mouse 12 px,
+// touch 20 px — both below the 28 px button-centre distance) and, for a mouse, without pointer travel.
+// Everything else passes inside the window: the shopping-page 取り消す keeps its own press-origin
+// protection (pressVerdict) and stays usable at once, navigation and unrelated controls work, and
+// keyboard / assistive-technology activations (detail 0) still act at once. A press that began before
+// the bar existed cannot target its button, so it never undoes through the bar. A deliberate guarded
+// press that passes ends the guard, so buy -> undo -> buy the same row again works inside the window.
+// The remaining ambiguous case (a touch press landing within 20 px of the purchase spot on purpose)
+// is absorbed by the two undo routes: the shopping-page button at once, the bar after the window.
+const TAP_GUARD_MS=800,TAP_GUARD_MOUSE_PX=12,TAP_GUARD_TOUCH_PX=20;
+let tapNow=null,tapGuard=null,lastTouch=0,lastPress=null;
 // The input that produced a click: a touch is seen as pointerdown(pointerType touch) or touchstart just before it.
 root.addEventListener?.('pointerdown',e=>{if(e.pointerType==='touch')lastTouch=Date.now()},true);
 root.addEventListener?.('touchstart',()=>{lastTouch=Date.now()},{capture:true,passive:true});
-// A bounce is any second pointer activation (detail 1+) on the same spot inside the window, whatever the pointer
-// type: at 500-800 ms a deliberate discrete click and a double tap's tail look the same, and the cost of guessing
-// wrong is undoing a purchase the user just made. detail 0 (keyboard / assistive tech) is never a bounce.
+// Press origin of the next click (where and how the press began), mirroring the press tracking above.
+function notePress(x,y,type){lastPress={x,y,t:Date.now(),type}}
+if(HAS_POINTER){
+ root.addEventListener?.('pointerdown',e=>notePress(e.clientX,e.clientY,e.pointerType||'mouse'),true);
+ // A mouse that travelled away from the purchase spot is aiming at another control, not bouncing.
+ root.addEventListener?.('pointermove',e=>{if(tapGuard&&(e.pointerType==='mouse'||e.pointerType==='pen')&&Math.hypot(e.clientX-tapGuard.x,e.clientY-tapGuard.y)>TAP_GUARD_MOUSE_PX)tapGuard.moved=true},true);
+}else{
+ root.addEventListener?.('touchstart',e=>{const t=e.changedTouches?.[0];if(t)notePress(t.clientX,t.clientY,'touch')},{capture:true,passive:true});
+ root.addEventListener?.('mousedown',e=>notePress(e.clientX,e.clientY,'mouse'),true);
+ root.addEventListener?.('mousemove',e=>{if(tapGuard&&Math.hypot(e.clientX-tapGuard.x,e.clientY-tapGuard.y)>TAP_GUARD_MOUSE_PX)tapGuard.moved=true},true);
+}
+// Only these controls can be harmed by a double tap's tail: undoing through the bar, or buying again.
+const guardedTarget=e=>e.target?.closest?.('[data-atk-undo-run],.stableBuyStock,#buyDoneV125h,[data-ft-bought]')||null;
 const isTouch=()=>Date.now()-lastTouch<1000;
-const bounce=e=>e.detail>0;
 root.addEventListener?.('click',e=>{
- if(tapGuard&&Date.now()<tapGuard.until&&bounce(e)&&Math.hypot(e.clientX-tapGuard.x,e.clientY-tapGuard.y)<=TAP_GUARD_PX){
-  e.preventDefault();e.stopImmediatePropagation();tapNow=null;return;
+ const press=lastPress;lastPress=null;
+ if(tapGuard&&Date.now()<tapGuard.until&&e.detail>0&&guardedTarget(e)){
+  const type=press?.type||(isTouch()?'touch':'mouse');
+  const px=press?press.x:e.clientX,py=press?press.y:e.clientY;
+  const dist=Math.hypot(px-tapGuard.x,py-tapGuard.y);
+  const aimed=type==='touch'?dist>TAP_GUARD_TOUCH_PX:(tapGuard.moved||dist>TAP_GUARD_MOUSE_PX);
+  if(!aimed){e.preventDefault();e.stopImmediatePropagation();tapNow=null;return}
+  tapGuard=null;   // a deliberate guarded press ends the guard (buy -> undo -> buy again)
  }
  tapNow=e.detail>0?{x:e.clientX,y:e.clientY,t:Date.now(),touch:isTouch()}:null;
 },true);
-function guardSameSpot(){if(tapNow&&Date.now()-tapNow.t<1000)tapGuard={x:tapNow.x,y:tapNow.y,touch:tapNow.touch,until:Date.now()+TAP_GUARD_MS}}
+doc.addEventListener('atokore-page-changed',()=>{tapGuard=null});
+function guardSameSpot(){if(tapNow&&Date.now()-tapNow.t<1000)tapGuard={x:tapNow.x,y:tapNow.y,touch:tapNow.touch,moved:false,until:Date.now()+TAP_GUARD_MS}}
 function offerUndo(label,run){
  clearUndo();root.AtokoreNotices.hide();undo=run;
  const node=doc.createElement('div');node.id='atkUndoBar';node.className='atk-undo-bar';
  const text=doc.createElement('span');text.setAttribute('role','status');text.textContent=label;
- const button=doc.createElement('button');button.type='button';button.textContent='元に戻す';
+ const button=doc.createElement('button');button.type='button';button.textContent='元に戻す';button.setAttribute('data-atk-undo-run','');
  button.addEventListener('click',async()=>{
   if(button.disabled||undo!==run)return;button.disabled=true;clearTimeout(undoTimer);
   try{const focus=await run();clearUndo(run);if(focus&&doc.activeElement===doc.body)focus();message('直前の操作を元に戻しました')}
