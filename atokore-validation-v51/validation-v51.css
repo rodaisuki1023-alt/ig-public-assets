@@ -1,0 +1,45 @@
+/* Shared look of the demand validation mocks (第14回): the free tools' palette, 44px targets, 320px safe. */
+:root{--ink:#4A3029;--sub:#6B5249;--line:#E9DAD3;--card:#FFFDFB;--accent:#8A5747;--bg:#FAF6F3;--soft:#F3E8E2;--warn:#B42318}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;line-height:1.6}
+main{max-width:600px;margin:0 auto;padding:12px 16px 48px}
+h1{font-size:21px;line-height:1.4;margin:8px 0 4px}
+h2{font-size:17px;margin:0 0 8px}
+h3{font-size:15px;margin:10px 0 4px}
+.mock{background:#FFF4D6;border:1px solid #EBC96B;border-radius:12px;padding:8px 12px;font-size:13px;font-weight:700}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin:12px 0}
+input[type=text],input[type=number],input[type=date],select{min-width:0;min-height:44px;border:1px solid #D9C6BB;border-radius:10px;padding:8px 10px;font-size:16px;background:#fff;color:var(--ink)}
+button{min-height:44px;min-width:44px;border:0;border-radius:12px;background:var(--accent);color:#fff;font:inherit;font-weight:800;padding:8px 14px}
+button.ghost{background:var(--soft);color:var(--ink)}
+button:disabled{opacity:.5}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row > input[type=text]{flex:1 1 9em}
+ul.items{list-style:none;padding:0;margin:6px 0}
+ul.items li{display:flex;align-items:center;gap:10px;min-height:48px;border-bottom:1px solid #F0E4DE}
+ul.items .name{flex:1;overflow-wrap:anywhere}
+ul.items input[type=checkbox]{width:24px;height:24px;flex:none}
+.card{border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:8px 0;background:#fff}
+.card.notify{border-color:#E7A38F;background:#FFF5F2}
+.tag{display:inline-block;font-size:12px;font-weight:800;border-radius:8px;padding:1px 8px;background:var(--soft)}
+.tag.warn{background:#FDECEA;color:var(--warn)}
+.note{font-size:12.5px;color:var(--sub);margin:6px 0 0}
+.status{margin:8px 0 0;padding:8px 12px;border-radius:12px;background:#F7EEE9;font-weight:700}
+.status:empty{display:none}
+.status.error{background:#FDECEA;color:var(--warn)}
+/* Editable rows as small cards: the name on its own line, then labelled fields three to a line, so 320px
+   keeps whole words (a table squeezed the names into one character per line). */
+table.edit{width:100%;border-collapse:collapse;font-size:14px}
+table.edit thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+table.edit tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:8px 0;border-bottom:1px solid #F0E4DE}
+table.edit td{display:block;padding:0;min-width:0}
+table.edit td.nm{grid-column:1/-1;font-weight:800;overflow-wrap:anywhere}
+table.edit td[data-label]::before{content:attr(data-label);display:block;font-size:11px;color:var(--sub);line-height:1.3}
+table.edit td.act{align-self:end}
+table.edit input{width:100%}
+.scroll{overflow-x:auto}
+fieldset{border:0;padding:0;margin:8px 0}
+legend{font-weight:800;margin-bottom:4px}
+fieldset label{display:flex;align-items:center;gap:8px;min-height:44px}
+fieldset input[type=radio]{width:22px;height:22px}
+nav a{color:var(--accent);font-weight:700}
+[hidden]{display:none!important}

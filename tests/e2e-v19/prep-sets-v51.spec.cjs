@@ -106,3 +106,59 @@ test('a redraw while typing keeps the typed text (a family update must not wipe 
   await expect(box(page).locator('.atk-prep-kid')).toHaveCount(1);
   await expect(box(page).locator('[data-prep-kid-name]')).toHaveValue('');
 });
+
+test('Friday preview includes Saturday routines and a second child’s event without ticking or writing them', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T09:00:00+09:00'));
+  const state = { v: 1, children: [{ id: 'a', name: '上の子' }, { id: 'b', name: '下の子' }],
+    week: { a: { '6': [{ id: 'w', name: '土曜セット' }] } },
+    events: { b: { '2026-12-05': { label: '遠足', rows: [{ id: 'e', name: 'お弁当' }] } } }, done: {} };
+  await open(page, { [KEY]: stock(), [PREP]: state });
+  await go(page, 'buy');
+  const preview = box(page).locator('[data-prep-tomorrow]');
+  await expect(preview).toHaveCount(0);
+  await box(page).locator('summary').first().click();
+  await expect(preview).toContainText('12/5・土');
+  await expect(preview.locator('li')).toHaveText(['土曜セット 上の子', 'お弁当 下の子・遠足']);
+  expect(await page.evaluate(k => JSON.parse(localStorage.getItem(k)), PREP)).toEqual(state);
+  expect(await stored(page)).toEqual(stock());
+  await box(page).locator('summary').first().click();
+  await expect(preview).toHaveCount(0);
+  await box(page).locator('summary').first().click();
+  await expect(preview.locator('li')).toHaveCount(2);
+  await page.clock.setFixedTime(new Date('2026-12-05T09:00:00+09:00'));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(preview).toContainText('12/6・日');
+  await expect(box(page).locator('input[data-prep-tick]')).toHaveCount(2);
+});
+
+for (const refresh of ['midnight timer', 'stale tap guard']) {
+  test('open preparation switches from Friday to Saturday by ' + refresh, async ({ page }) => {
+    // 第59回: the app follows the phone's own clock, so midnight is the local one. The times carry no offset: the test
+    // runner and the browser share one time zone (CI: UTC, then TZ=Asia/Tokyo E2E_TZ=Asia/Tokyo), and both runs check it.
+    await page.clock.install({ time: new Date('2026-12-04T23:59:56') });
+    const state = { v: 1, children: [{ id: 'kid', name: 'こども' }],
+      week: { kid: { '5': [{ id: 'fri', name: '金曜だけ' }], '6': [{ id: 'sat', name: '土曜だけ' }] } },
+      events: {}, done: {} };
+    await open(page, { [KEY]: stock(), [PREP]: state });
+    await page.clock.setSystemTime(new Date('2026-12-04T23:59:56'));
+    await go(page, 'buy');
+    await box(page).locator('summary').first().click();
+    const current = box(page).locator('.atk-prep-today');
+    await expect(current).toContainText('金曜だけ');
+    if (refresh === 'midnight timer') await page.clock.fastForward(6000);
+    else {
+      await page.clock.setSystemTime(new Date('2026-12-05T00:00:01'));
+      await current.locator('[data-prep-tick]').evaluate(input => {
+        input.checked = true;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+    await expect(current).toContainText('土曜だけ');
+    expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).done, PREP)).toEqual({});
+    const saturday = current.locator('[data-prep-tick]');
+    await saturday.check();
+    const id = await saturday.getAttribute('data-prep-tick');
+    expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).done, PREP))
+      .toEqual({ '2026-12-05': [id] });
+  });
+}

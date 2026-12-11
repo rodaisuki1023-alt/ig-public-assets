@@ -37,7 +37,8 @@ test('existing handling of invalid rows remains explicit, with valid rows retain
   assert.equal(result.dropped, 1);
 });
 
-function screen(t) {
+const s0 = w => JSON.parse(w.localStorage.getItem('atokoreTrialV4'));
+function screen(t, setup = () => {}) {
   const dom = new JSDOM('<body><section id="pg-premium"><div class="section"></div></section><div id="sheet"></div></body>', { url: 'https://example.invalid/', runScripts: 'outside-only' });
   t.after(() => dom.window.close());
   const w = dom.window;
@@ -51,6 +52,7 @@ function screen(t) {
   w.AtokoreConfirm = { ask: async () => { calls.confirm++; return true; } };
   w.AtokoreProductPhotos = { parsePhotos: x => x, replaceAll: async () => { calls.photos++; } };
   w.render = () => { calls.render++; };
+  setup(w);
   w.eval(fs.readFileSync(source, 'utf8'));
   const snapshot = () => Object.fromEntries(Object.keys(w.localStorage).map(k => [k, w.localStorage.getItem(k)]));
   async function choose(state) {
@@ -74,8 +76,13 @@ test('a duplicate-ID file is rejected before confirmation and leaves state, undo
 });
 
 test('a valid file still reaches confirmation and restore', async t => {
-  const s = screen(t), next = { ...empty(), items: [row(7), row(8)] };
+  // 第61回: restore commits through the journal (stub with the real transaction rules); photos are staged then moved in.
+  const { journalStub, photoStub } = require('./atokore-journal-stub.cjs');
+  const s = screen(t, w => { w.AtokoreJournal = journalStub(w, s0(w)).api; const p = photoStub(); w.AtokoreProductPhotos = p.api; w.__photoCalls = p.calls; });
+  const next = { ...empty(), items: [row(7), row(8)] };
   await s.choose(next);
-  assert.deepEqual(s.calls, { confirm: 1, photos: 1, render: 2 });
+  for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(s.calls.confirm, 1);
+  assert.deepEqual({ stage: s.w.__photoCalls.stage, activate: s.w.__photoCalls.activate }, { stage: 1, activate: 1 });
   assert.deepEqual(JSON.parse(s.w.localStorage.getItem('atokoreTrialV4')), next);
 });

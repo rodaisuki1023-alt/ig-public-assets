@@ -143,7 +143,7 @@ jobs:
           python-version: '3.12'
       - name: Install test tools
         run: |
-          npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 jpeg-js@0.4.4
+          npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 jpeg-js@0.4.4 acorn@8.18.0
       - name: Text size across app screens
         run: npx playwright test -c tests/e2e-v19/playwright.config.cjs polish-v44.spec.cjs --grep 'text size changes'
       - name: Baby food age order in both views
@@ -151,7 +151,7 @@ jobs:
       - name: Syntax and unit regressions
         run: |
           for f in atokore-live-v125/*.js; do node --check "$f"; done
-          python3 -I scripts/atokore/build-preview.py atokore-live-v125 "$RUNNER_TEMP/v19-build" 19
+          python3 -B -I scripts/atokore/build-preview.py atokore-live-v125 "$RUNNER_TEMP/v19-build" 19
           node tests/atokore-core.test.cjs
           node --test tests/atokore-product-identity.test.cjs
           node --test tests/atokore-product-photos-v30.test.cjs
@@ -165,11 +165,11 @@ jobs:
           node --check supabase/functions/_shared/photo-gateway-handler.mjs
           node --test tests/atokore-auth-qa-guard.test.cjs
           node --test tests/atokore-photo-gateway-qa-guard.test.cjs
-          python3 -I scripts/atokore/photo-gateway-http-qa.py --self-test
-          python3 -I scripts/atokore/photo-general-http-qa-v50.py --self-test
+          python3 -B -I scripts/atokore/photo-gateway-http-qa.py --self-test
+          python3 -B -I scripts/atokore/photo-general-http-qa-v50.py --self-test
           mkdir -p "$RUNNER_TEMP/photo-qa-build/_local_review"
           printf '%s\n' '<!doctype html><title>isolated QA fixture</title>' > "$RUNNER_TEMP/photo-qa-build/_local_review/index.html"
-          python3 -I scripts/atokore/attach-photo-gateway-qa.py "$RUNNER_TEMP/photo-qa-build/_local_review"
+          python3 -B -I scripts/atokore/attach-photo-gateway-qa.py "$RUNNER_TEMP/photo-qa-build/_local_review"
           cmp tests/manual/atokore-v50-photo-gateway-qa.html "$RUNNER_TEMP/photo-qa-build/_local_review/qa/atokore-v50-photo-gateway-qa.html"
           node --test tests/atokore-baby-food-v35.test.cjs
           node --test tests/atokore-batch-review-v36.test.cjs
@@ -204,37 +204,89 @@ jobs:
             tests/atokore-mobile-dom.test.cjs tests/atokore-distinct-icons.test.cjs tests/atokore-edit-after-add.test.cjs \
             tests/atokore-baby-focus-v17.test.cjs tests/atokore-add-clarity-v18.test.cjs \
             tests/atokore-storage-bootstrap-v19.test.cjs
-      - name: Real-browser tests (Chromium + WebKit)
-        env:
-          E2E_SCREEN_DIR: ${{ runner.temp }}/screens
-        run: |
-          # Check the critical shared-data/auth paths first, then all remaining tests once.
-          npx playwright test -c tests/e2e-v19/playwright.config.cjs --project=chromium household-google-v40 household-sync-v37
-          npx playwright test -c tests/e2e-v19/playwright.config.cjs --project=chromium --grep-invert 'household-(google-v40|sync-v37)\.spec\.cjs'
-          # Work 7th: Japan time as well as UTC, for the test runner and the browser alike (Work tests in Japan).
-          TZ=Asia/Tokyo E2E_TZ=Asia/Tokyo npx playwright test -c tests/e2e-v19/playwright.config.cjs --project=chromium date-boundary-v51.spec.cjs stock-levels-v51.spec.cjs prep-sets-v51.spec.cjs
+          # v51 tools/validation unit tests (also covered by the tools workflow glob, listed here so this job does not depend on its gate)
+          node --test tests/atokore-free-tools-v51.test.cjs tests/atokore-tools-outing-v51.test.cjs tests/atokore-tools-milk-siblings-v51.test.cjs tests/atokore-tools-public-build.test.cjs tests/atokore-tools-store-v51.test.cjs tests/atokore-validation-summary.test.cjs tests/atokore-validation-roster.test.cjs tests/atokore-validation-receipt-v51.test.cjs
+          node --test tests/atokore-backup-ux-r59.test.cjs tests/atokore-consumption-trial.test.cjs tests/atokore-history-gen-r65.test.cjs tests/atokore-journal-recovery-export.test.cjs tests/atokore-restore-failure-r59.test.cjs tests/atokore-packing-v50.test.cjs
       - name: Safe trial as shipped (built, served from another path, photo flow, no outside requests)
         run: |
           rm -rf /tmp/safe-trial && mkdir -p /tmp/safe-trial/some/other
-          ATOKORE_BUILD_SHA="$GITHUB_SHA" python3 -I scripts/atokore/build-safe-trial.py atokore-live-v125 /tmp/safe-trial/some/other/review 19
+          ATOKORE_BUILD_SHA="$GITHUB_SHA" python3 -B -I scripts/atokore/build-safe-trial.py atokore-live-v125 /tmp/safe-trial/some/other/review 19
           node scripts/atokore/check-safe-trial.cjs /tmp/safe-trial some/other/review
-      - name: Upload screenshots
+  source-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+        part: [sharing, '1/4', '2/4', '3/4', '4/4', jst, legacy, bundle]
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
+      options: --shm-size=1gb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ fromJSON(matrix.part == 'legacy' && '0' || '1') }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser test tools
+        run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 jpeg-js@0.4.4 acorn@8.18.0
+      - name: Source browser regression
+        shell: bash
+        env:
+          BROWSER: ${{ matrix.browser }}
+          PART: ${{ matrix.part }}
+          E2E_SCREEN_DIR: ${{ runner.temp }}/source/screen
+          E2E_OUTPUT_DIR: ${{ runner.temp }}/source/test-results
+        run: |
+          pw=(npx --no-install playwright test -c tests/e2e-v19/playwright.config.cjs --project="$BROWSER")
+          case "$PART" in
+            legacy)
+              export E2E_LEGACY_ROOT="$RUNNER_TEMP/legacy-previews"
+              # Checkout and browser container can use different UIDs; trust only this checkout.
+              legacy_git=(git -c "safe.directory=$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE")
+              for rev in 8fe77870afd1f2295063d7a7c9e0058bd627b641 a055ecbd18bc0e4e76df4e7e4a5fe94512e18cd9 0087bda030cf906a5e51517388c5ecdcb7c51ed3 2fff45ef046cf6158ed00e2a51f1c192ea4f63d3; do
+                short="$("${legacy_git[@]}" rev-parse --short=7 "$rev")"
+                source="$RUNNER_TEMP/legacy-source/$short"
+                mkdir -p "$source"
+                "${legacy_git[@]}" archive "$rev" atokore-live-v125 scripts/atokore/build-preview.py | tar -x -C "$source"
+                python3 -B -I "$source/scripts/atokore/build-preview.py" "$source/atokore-live-v125" "$E2E_LEGACY_ROOT/$short" 19
+              done
+              "${pw[@]}" r68-mixed-history.spec.cjs
+              ;;
+            sharing) "${pw[@]}" household-google-v40 household-sync-v37 ;;
+            bundle)
+              export E2E_BUNDLE=chunks E2E_BUNDLE_CSS=1
+              export E2E_ACORN="$(node -p 'require.resolve("acorn")')"
+              "${pw[@]}" bundle-pwa-v51.spec.cjs
+              ;;
+            jst)
+              specs=(date-boundary-v51.spec.cjs stock-levels-v51.spec.cjs)
+              if [ "$BROWSER" = chromium ]; then specs+=(prep-sets-v51.spec.cjs); fi
+              TZ=Asia/Tokyo E2E_TZ=Asia/Tokyo "${pw[@]}" "${specs[@]}"
+              ;;
+            *) "${pw[@]}" --grep-invert 'household-(google-v40|sync-v37)\.spec\.cjs' --shard="$PART" ;;
+          esac
+      - name: Upload source browser evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: atokore-v19-screens
-          path: ${{ runner.temp }}/screens
+          name: source-${{ matrix.browser }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/source
           if-no-files-found: ignore
 
-  # The full suite contains 542 browser cases; running Chromium+WebKit serially
-  # on one runner hits the 25-minute timeout near its end (537/542 passed).
-  # Keep both browser gates, but execute them on isolated free public-repo runners.
-  # This adds no deployment, no credentials and no production database access.
-  # Work 8th: the reproductions of the 8th acceptance in WebKit, 20 effective repeats each, on their own runner
-  # (the main WebKit job is near its time limit). Same pinned image; no credentials, no deployment.
   test-webkit-work8:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [merge, offline, journal-1, journal-2, undo, undo-jst, shopping]
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
       options: --shm-size=1gb
@@ -247,45 +299,28 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install browser test tools
-        run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8
-      - name: WebKit — Work 8th reproductions (multi-tab merge, unknown-origin prep data, offline purchase undo, re-purchase forecast), 20 repeats each
-        run: |
-          npx playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit multitab-v51.spec.cjs prep-origin-v51.spec.cjs --repeat-each=20
-          npx playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit undo-race-v51.spec.cjs --grep '\(Work 8th\): bought offline|forecast \(Work 8th\)' --repeat-each=20
-          npx playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit journal-v51.spec.cjs --repeat-each=20
-          npx playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit undo-race-v51.spec.cjs --grep 'shopping page \(Work 9th\)' --repeat-each=20
-          TZ=Asia/Tokyo E2E_TZ=Asia/Tokyo npx playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit undo-race-v51.spec.cjs --grep 'shopping page \(Work 9th\)' --repeat-each=20
-
-  test-webkit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    container:
-      image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
-      options: --shm-size=1gb
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install browser test tools
-        run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8
-      - name: Real-browser tests (WebKit / iPhone simulator)
+        run: npm install --no-save --ignore-scripts jsdom@26.1.0 @playwright/test@1.56.1 @electric-sql/pglite@0.5.8 jpeg-js@0.4.4 acorn@8.18.0
+      - name: WebKit repeated Work reproductions
+        shell: bash
         env:
-          E2E_SCREEN_DIR: ${{ runner.temp }}/screens
+          PART: ${{ matrix.part }}
+          E2E_SCREEN_DIR: ${{ runner.temp }}/repeat/screens
+          E2E_OUTPUT_DIR: ${{ runner.temp }}/repeat/test-results
         run: |
-          npx playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit household-google-v40 household-sync-v37
-          npx playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit --grep-invert 'household-(google-v40|sync-v37)\.spec\.cjs'
-      - name: WebKit — shopping-page undo of A and B in both answer orders, 20 repeats each (Work 7th/8th), and the JST/UTC date boundary
-        run: |
-          npx playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit undo-race-v51.spec.cjs --grep 'shopping-page|shopping page \(Work 8th\)' --repeat-each=20
-          TZ=Asia/Tokyo E2E_TZ=Asia/Tokyo npx playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit date-boundary-v51.spec.cjs stock-levels-v51.spec.cjs
-      - name: Upload WebKit screenshots
+          pw=(npx --no-install playwright test -c tests/e2e-v19/playwright.config.cjs --project=webkit --repeat-each=20)
+          case "$PART" in
+            merge) "${pw[@]}" multitab-v51.spec.cjs prep-origin-v51.spec.cjs ;;
+            offline) "${pw[@]}" undo-race-v51.spec.cjs --grep '\(Work 8th\): bought offline|forecast \(Work 8th\)' ;;
+            journal-1) "${pw[@]}" journal-v51.spec.cjs --shard=1/2 ;;
+            journal-2) "${pw[@]}" journal-v51.spec.cjs --shard=2/2 ;;
+            undo) "${pw[@]}" undo-race-v51.spec.cjs --grep 'shopping page \(Work 9th\)' ;;
+            undo-jst) TZ=Asia/Tokyo E2E_TZ=Asia/Tokyo "${pw[@]}" undo-race-v51.spec.cjs --grep 'shopping page \(Work 9th\)' ;;
+            shopping) "${pw[@]}" undo-race-v51.spec.cjs --grep 'shopping-page|shopping page \(Work 8th\)' ;;
+          esac
+      - name: Upload repeat evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: atokore-v19-webkit-screens
-          path: ${{ runner.temp }}/screens
+          name: webkit-repeat-${{ matrix.part }}
+          path: ${{ runner.temp }}/repeat
           if-no-files-found: ignore

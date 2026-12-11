@@ -51,6 +51,7 @@ test('detailed estimate from packs, used-up asks before changing the count', asy
   await level(page).locator('[data-atk-level-per-day]').fill('6');
   await level(page).locator('[data-atk-level-start]').click();
   await expect(level(page).locator('.atk-level-estimate')).toContainText('約2袋（120枚）');
+  await expect(level(page).locator('[data-atk-refill-window]')).toContainText('買い足しの目安：');
   await expect(level(page).locator('.atk-level-estimate')).toContainText('実際の在庫数とは別です');
   let diaper = (await stored(page)).items.find(x => x.id === 2);
   expect(diaper.qty).toBe(2);

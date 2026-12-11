@@ -276,14 +276,30 @@ test('forecast: force-quit after the server undid it but before the answer arriv
     const diaper0 = await qty(page, DIAPER);
     await buy(page, DIAPER);
     await expect.poll(() => tpOf(page)).toHaveLength(1);
-    let reached = false;
-    await page.route('**/rest/v1/rpc/hh_undo_purchases', async route => { await route.fetch(); reached = true; /* the answer never arrives */ });
+    const hold = EMU + '/__test/hold-undo-response';
+    const inspect = async () => (await request.get(hold)).json();
+    expect((await request.post(hold)).ok()).toBe(true);
+    const browserAnswers = [];
+    const undoPath = '/rest/v1/rpc/hh_undo_purchases';
+    page.on('response', response => {
+      if (new URL(response.url()).pathname === undoPath) browserAnswers.push(response.status());
+    });
     await bar(page).getByRole('button', { name: '元に戻す', exact: true }).click();
-    await expect.poll(() => reached).toBe(true);                                       // the server has undone it
-    const next = await reopen(ctx, page);                                               // force-quit and start again
+    await expect.poll(inspect).toEqual({ attempts: 1, committed: true, disconnected: false });
+    expect(await tpOf(page)).toHaveLength(1);
+    await page.close();
+    await expect.poll(inspect).toEqual({ attempts: 1, committed: true, disconnected: true });
+    expect(browserAnswers).toEqual([]);
+    expect(page.__errors).toEqual([]);
+
+    const next = await ctx.newPage();                                                   // same saved data, fresh document and routes
+    await next.addInitScript(config => { window.ATOKORE_HOUSEHOLD_CONFIG = config; }, CFG);
+    await open(next);
+    await next.waitForFunction(() => window.AtokoreHousehold?.status?.().state === 'synced', null, { timeout: 30000 });
     await expect.poll(() => tpOf(next)).toHaveLength(0);
     expect(await qty(next, DIAPER)).toBe(diaper0);
     expect((await stored(next)).buys.filter(b => b.name === DIAPER)).toHaveLength(1);
+    expect(await inspect()).toEqual({ attempts: 1, committed: true, disconnected: true });
     expect(next.__errors).toEqual([]);
   } finally { await ctx.close(); }
 });
@@ -495,6 +511,30 @@ for (const order of ['B then A', 'A then B']) test(`shopping page (Work 9th): un
     if (order === 'B then A') release();
     await expect.poll(() => qty(page, MILK), { timeout: 10000 }).toBe(milk0);
     await expect(last(page)).toHaveCount(0);
+    expect(page.__errors).toEqual([]);
+  } finally { await ctx.close(); }
+});
+
+// 第38回 (root-cause work on the 1/63 WebKit failure above): the panel was redrawn with innerHTML, which REPLACED the
+// 取り消す button. A redraw between the press and the release (the minute tick, a return to the app) lost the tap: the
+// press and the release were on different elements, so no click reached the button and no undo was sent. Reproduced 3/3
+// in Chromium. The panel now keeps its button and only updates its text and state.
+for (const trigger of ['atokore-page-changed', 'visibilitychange']) test(`a redraw of the last-purchase panel between press and release (${trigger}) does not lose the tap on 取り消す`, async ({ browser, request }, info) => {
+  test.setTimeout(120000);
+  const { ctx, page } = await sharedPhone(browser, info, request);
+  try {
+    const milk0 = await qty(page, MILK);
+    await buy(page, MILK);
+    await go(page, 'home'); await go(page, 'buy');
+    let sent = 0; await page.route('**/rest/v1/rpc/hh_undo_purchases**', r => { sent++; return r.continue(); });
+    const btn = last(page).getByRole('button', { name: '取り消す' }); await expect(btn).toBeEnabled();
+    const b = await btn.boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.evaluate(t => document.dispatchEvent(new Event(t)), trigger);       // the panel redraws while the finger is down
+    await expect(last(page)).toContainText('直前の「買った」');                    // still the same purchase's panel
+    await page.mouse.up();
+    await expect.poll(() => sent, { message: 'the undo was sent' }).toBe(1);
+    await expect.poll(() => qty(page, MILK)).toBe(milk0);
     expect(page.__errors).toEqual([]);
   } finally { await ctx.close(); }
 });

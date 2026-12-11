@@ -4,7 +4,7 @@ const path = require('node:path');
 const APP = '/ig-public-assets/preview-baby-v19/';
 const KEY = 'atokorePreviewTrialV19';
 const HISTORY = 'atokorePreviewHistoryV19';
-const screenDir = process.env.E2E_SCREEN_DIR || path.join(__dirname, 'screenshots');
+const screenDir = process.env.E2E_SCREEN_DIR || path.join(require('node:os').tmpdir(), 'atokore-e2e-screens');
 
 // Seed storage once per test (sessionStorage guard survives reloads in the same tab).
 async function seed(page, entries) {
@@ -19,7 +19,10 @@ async function open(page, entries, options = {}) {
   // Internal OCR tests stay available; ordinary/public browsing defaults to disabled.
   await page.addInitScript(flag => { window.ATOKORE_RECEIPT_EXPERIMENTAL = flag; }, options.receiptExperimental !== false);
   page.__dialogs = [];
-  page.on('dialog', d => { page.__dialogs.push(d.message()); d.type() === 'confirm' ? d.accept() : d.dismiss(); });
+  page.__dialogTypes = [];
+  // beforeunload is accepted (= the user chooses to leave): dismissing it cancels the navigation,
+  // which hangs reload() in Chromium and errors in WebKit when a save is still committing.
+  page.on('dialog', d => { page.__dialogs.push(d.message()); page.__dialogTypes.push(d.type()); d.type() === 'confirm' || d.type() === 'beforeunload' ? d.accept() : d.dismiss(); });
   page.__errors = [];
   page.on('pageerror', e => page.__errors.push(String(e)));
   if (entries) await seed(page, entries);
@@ -28,6 +31,10 @@ async function open(page, entries, options = {}) {
 }
 
 const stored = page => page.evaluate(k => JSON.parse(localStorage.getItem(k) || 'null'), KEY);
+// v68: operation history lives in the journal's authoritative store, not the legacy localStorage
+// key (HISTORY stays for seeding legacy fixtures). Newest entry first; writes commit async, so
+// callers asserting fresh entries should poll.
+const historyEntries = page => page.evaluate(async () => (await AtokoreJournal.readHistory()).entries);
 const go = (page, p) => page.evaluate(p => window.go(p), p);
 
 async function chooseBaby(page, { kind, brand, type, size, series }) {
@@ -81,4 +88,4 @@ async function appConfirm(page, accept) {
   return text;
 }
 
-module.exports = { APP, KEY, HISTORY, seed, open, stored, go, chooseBaby, commitBatch, shot, baseState, appConfirm };
+module.exports = { APP, KEY, HISTORY, seed, open, stored, historyEntries, go, chooseBaby, commitBatch, shot, baseState, appConfirm };

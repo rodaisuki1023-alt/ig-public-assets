@@ -69,7 +69,25 @@ function pendingToday(state,date){
  return [...out].map(([name,children])=>({name,children}));
 }
 
-let state=empty(),snapshot=null,locked=false,lastError='',loadedKey=KEY;
+/** The next calendar day, including Saturday and date-specific events, without changing today's checks. */
+function nextDay(date){
+ if(!isDay(date))return null;
+ const day=new Date(date+'T00:00:00Z');
+ day.setUTCDate(day.getUTCDate()+1);
+ return day.toISOString().slice(0,10);
+}
+function tomorrowHTML(date){
+ if(locked||!state.children.length)return '';
+ const next=nextDay(date),rows=rowsFor(state,next);
+ const content=rows.length?'<ul>'+rows.map(row=>'<li><span>'+esc(row.name)+
+  '</span> <small>'+esc([row.child,row.place,row.event].filter(Boolean).join('・'))+'</small></li>').join('')+'</ul>'
+  :'<p class="atk-prep-note">明日分の登録はありません。</p>';
+ return '<section aria-label="明日の持ち物" data-prep-tomorrow><p class="atk-prep-day">明日（'+
+  Number(next.slice(5,7))+'/'+Number(next.slice(8))+'・'+DAYS[new Date(next+'T00:00:00Z').getUTCDay()]+
+  '）の持ち物</p>'+content+'</section>';
+}
+
+let state=empty(),snapshot=null,locked=false,lastError='',loadedKey=KEY,paintedDay=null;
 const HKEY=id=>KEY+':hh:'+id;
 // Work 8th (D): the origin of old data cannot be proven. The absence of a family-sharing trace is not proof
 // (a partial restore or a lost household record removes the trace), so EVERY list that existed before
@@ -229,12 +247,26 @@ function edit(fn){
  state=next;snapshot=raw;lastError='';paint();root.AtokorePackingShortage?.refresh?.();return true;
 }
 
+let midnightTimer;
+function refreshDate(){
+ if(paintedDay!==today()){paint();root.AtokorePackingShortage?.refresh?.()}
+}
+function watchMidnight(box){
+ clearTimeout(midnightTimer);
+ if(!box.open||doc.hidden)return;
+ const next=new Date();next.setHours(24,0,0,0);
+ midnightTimer=setTimeout(()=>{
+  if(box.open&&!doc.hidden)refreshDate();
+ },Math.max(1,next.getTime()-Date.now()));
+}
+
 function paint(){
  if(!section)return;
  let box=doc.getElementById('atkPrepSets');
  const open=box?box.open:false,date=today(),rows=rowsFor(state,date),done=new Set(state.done?.[date]||[]);
  if(!box){box=doc.createElement('details');box.id='atkPrepSets';box.className='atk-prep';
   (doc.getElementById('atkPackShort')||doc.getElementById('atkPackProgress')||section.firstElementChild).after(box)}
+ paintedDay=date;
  const left=rows.filter(r=>!done.has(r.instanceId)).length;
  const dayLabel=(Number(date.slice(5,7)))+'/'+Number(date.slice(8))+'（'+DAYS[new Date(date+'T00:00:00Z').getUTCDay()]+'）';
  const kids=state.children,multi=kids.length>1;
@@ -257,7 +289,7 @@ function paint(){
   '<div class="atk-prep-body">'+
   (locked?'<p class="atk-prep-error" role="alert">保存内容を読めないため、変更を止めています（データは消していません）。</p>':'')+
   (offerOwn&&sharedOn()?'<p class="atk-prep-note">この家族ではまだ持ち物を共有していません。この端末だけに保存していた内容（'+(readOwn()?.children?.length||0)+'人分）を共有できます。</p><button type="button" class="atk-prep-add" data-prep-share-own>この端末の内容を家族と共有する</button>':'')+
-  '<p class="atk-prep-day">'+esc(dayLabel)+'の追加</p>'+todayList+
+  '<p class="atk-prep-day">'+esc(dayLabel)+'の追加</p>'+todayList+'<div data-prep-next-slot>'+(open?tomorrowHTML(date):'')+'</div>'+
   '<div class="atk-prep-kids" role="group" aria-label="子ども">'+kids.map(c=>'<span class="atk-prep-kid">'+esc(kidLabel(c))+'<button type="button" data-prep-del-child="'+esc(c.id)+'" aria-label="'+esc(c.name)+'を削除">×</button></span>').join('')+
   (kids.length<MAX_CHILDREN?'<span class="atk-prep-addkid"><input type="text" maxlength="20" placeholder="例：上の子" aria-label="子どもの名前" data-prep-kid-name><input type="text" maxlength="20" placeholder="園の名前（任意）" aria-label="通っている園の名前（任意）" data-prep-kid-place><button type="button" data-prep-add-child>追加</button></span>':'')+'</div>'+
   (kids.length?'<div class="atk-prep-form">'+
@@ -274,6 +306,7 @@ function paint(){
  const when=box.querySelector('[data-prep-when]');if(when)for(const el of box.querySelectorAll('.atk-prep-date'))el.hidden=when.value!=='date';
  if(focused)box.querySelector('['+focused+']')?.focus();
  if(open)box.open=true;
+ watchMidnight(box);
 }
 
 if(section){
@@ -283,6 +316,9 @@ if(section){
   if(t.matches?.('[data-prep-when]')){for(const el of section.querySelectorAll('.atk-prep-date'))el.hidden=t.value!=='date';return}
   if(t.matches?.('[data-prep-tick]')){
    const id=t.getAttribute('data-prep-tick'),d=today();
+   // A backgrounded tab can still show yesterday's row before its timer runs.
+   if(paintedDay!==d){refreshDate();return}
+   if(!rowsFor(state,d).some(row=>row.instanceId===id)){paint();return}
    edit(n=>{const list=new Set(n.done[d]||[]);if(t.checked)list.add(id);else list.delete(id);n.done[d]=[...list]});
   }
  });
@@ -321,12 +357,26 @@ if(section){
   if(t.hasAttribute('data-prep-del-event')){const [c,d,id]=t.getAttribute('data-prep-del-event').split('|');edit(n=>{const ev=n.events?.[c]?.[d];if(!ev)return;ev.rows=ev.rows.filter(x=>x.id!==id);if(!ev.rows.length)delete n.events[c][d]});return}
  });
  root.addEventListener?.('storage',e=>{if(e.key===loadedKey){load();paint();root.AtokorePackingShortage?.refresh?.()}});
- section.addEventListener('toggle',e=>{if(e.target?.id==='atkPrepSets'&&e.target.open)void pullShared(true)},true);
+ section.addEventListener('toggle',e=>{
+  if(e.target?.id!=='atkPrepSets')return;
+  const nextSlot=e.target.querySelector('[data-prep-next-slot]');
+  if(!e.target.open){nextSlot?.replaceChildren();watchMidnight(e.target);return}
+  const date=today();
+  if(paintedDay!==date){refreshDate();void pullShared(true);return}
+  if(nextSlot&&!nextSlot.firstElementChild)nextSlot.innerHTML=tomorrowHTML(date);
+  watchMidnight(e.target);
+  void pullShared(true);
+ },true);
+ doc.addEventListener('visibilitychange',()=>{
+  if(!doc.hidden)refreshDate();
+  const box=doc.getElementById('atkPrepSets');
+  if(box)watchMidnight(box);
+ });
  doc.addEventListener('atokore-household-updated',()=>{if(loadedKey!==activeKey()){load();paint();root.AtokorePackingShortage?.refresh?.()}void pullShared(false)});
  // Left, removed or signed out: no household copy stays on this phone; the own list comes back.
  doc.addEventListener('atokore-household-left',()=>{dropHouseholdCopies(null);serverRev=0;offerOwn=false;lastError='';lastFetch=0;loadedKey=null;load();paint();root.AtokorePackingShortage?.refresh?.()});
  paint();
 }
 root.AtokorePrepSets=Object.freeze({KEY,LEGACY_KEY,PROV,provenance,shareable:()=>shareableBy(myId()),valid,rowsFor,pendingToday,pullShared:()=>pullShared(true),pending:()=>locked?[]:pendingToday(state,today()),refresh:()=>{load();paint()}});
-if(typeof module!=='undefined'&&module.exports)module.exports={valid,rowsFor,pendingToday};
+if(typeof module!=='undefined'&&module.exports)module.exports={valid,rowsFor,pendingToday,nextDay};
 })(typeof globalThis!=='undefined'?globalThis:this);

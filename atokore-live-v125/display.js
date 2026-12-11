@@ -282,3 +282,14 @@
   apply();addEntryPoints();
   const badge=document.querySelector('.badge');if(badge)badge.textContent='試用版 v10';
 })();
+// 第61回 (Muse B-2): the page keeps room for the bottom navigation at its real height (it grows when its labels wrap at
+// large text), and html.atk-large-text marks text enlarged by the person (system text size where the browser exposes
+// it, or any enlargement of the page's text), so compact views can show whole names instead of cutting them.
+(()=>{
+  const doc=document,nav=doc.querySelector('nav.tabs');
+  const setNav=()=>{if(nav)doc.documentElement.style.setProperty('--atk-nav-h',Math.ceil(nav.getBoundingClientRect().height)+'px')};
+  const probe=doc.createElement('span');probe.className='atk-text-probe';probe.setAttribute('aria-hidden','true');probe.textContent='あ';doc.body.appendChild(probe);
+  const check=()=>{const f=parseFloat(getComputedStyle(probe).fontSize)||16;doc.documentElement.classList.toggle('atk-large-text',f>=24)};
+  setNav();check();
+  try{const ro=new ResizeObserver(()=>{setNav();check()});if(nav)ro.observe(nav);ro.observe(probe)}catch(_){addEventListener('resize',()=>{setNav();check()})}
+})();

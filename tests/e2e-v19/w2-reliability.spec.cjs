@@ -1,14 +1,14 @@
 // Reliability checks (v48.2): repeated taps count once, a failed save changes nothing and offers nothing
 // to undo, and every message that used native alert() is shown inside the app.
 const { test, expect } = require('@playwright/test');
-const { open, go, stored, baseState, KEY, HISTORY } = require('./helpers.cjs');
+const { open, go, stored, historyEntries, baseState, KEY } = require('./helpers.cjs');
 test.use({ viewport: { width: 390, height: 844 } });
 
 const state = () => baseState({ items: [
   { id: 1, name: '牛乳', cat: '食料品', qty: 1, unit: '本', expType: '期限なし', exp: '' },
   { id: 2, name: 'おしりふき', cat: 'ベビー', qty: 2, unit: 'パック', expType: '期限なし', exp: '' },
 ], buys: [{ id: 9, name: '牛乳', qty: 2, unit: '本', stockId: 1, cat: '食料品' }, { id: 10, name: '卵', qty: 1, unit: 'パック', cat: '食料品' }], routines: [] });
-const history = page => page.evaluate(k => JSON.parse(localStorage.getItem(k) || '[]'), HISTORY);
+const history = historyEntries;
 const failSaves = page => page.evaluate(k => { const o = Storage.prototype.setItem; Storage.prototype.setItem = function (a, b) { if (a === k) throw new DOMException('quota', 'QuotaExceededError'); return o.call(this, a, b); }; }, KEY);
 
 test('a double tap on 買った and on 元に戻す each count once', async ({ page }) => {
@@ -19,7 +19,7 @@ test('a double tap on 買った and on 元に戻す each count once', async ({ p
   let s = await stored(page);
   expect(s.items.find(x => x.id === 1).qty).toBe(3);
   expect(s.buys.map(x => x.name)).toEqual(['卵']);
-  expect((await history(page)).length).toBe(1);
+  await expect.poll(async () => (await history(page)).length).toBe(1);
   await page.evaluate(() => { const b = [...document.querySelectorAll('#atkUndoBar button')].find(x => x.textContent.includes('元に戻す')); b.click(); b.click(); });
   await expect.poll(async () => (await stored(page)).items.find(x => x.id === 1).qty).toBe(1);
   s = await stored(page);
@@ -48,7 +48,7 @@ test('saving the edit form twice in a row saves and records the change once', as
   await page.fill('#atkEditForm [name="qty"]', '4');
   await page.evaluate(() => { const b = document.querySelector('#atkEditForm .atk-edit-save'); b.click(); b.click(); });
   await expect.poll(async () => (await stored(page)).items.find(x => x.id === 1).qty).toBe(4);
-  expect((await history(page)).length).toBe(1);
+  await expect.poll(async () => (await history(page)).length).toBe(1);
   expect(page.__errors).toEqual([]);
 });
 

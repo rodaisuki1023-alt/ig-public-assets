@@ -110,6 +110,11 @@
 .atk-build-info{margin:16px 0 0;font-size:12px;color:#7A6A64;overflow-wrap:anywhere}
 .atk-prep-addkid{flex-wrap:wrap}
 .atk-prep-addkid input{flex:1 1 40%}
+/* 第59回 (UX P2, 200% text): the add-a-child row shrinks to its card and its fields wrap, instead of growing to the
+   fields' natural width (194 px past the card at 320 px with the text doubled). */
+.atk-prep-addkid{min-width:0;max-width:100%}
+.atk-prep-addkid input{width:0;flex:1 1 8em}
+.atk-prep-addkid button{flex:0 0 auto;max-width:100%}
 /* The mark always takes its own line under the product (never squeezes the name column). */
 /* (!important: the list/card layouts set nowrap with higher-specificity selectors.) */
 #pg-stock.atk-stock-list-mode #stockList [data-stock-id]:has(> .atk-lv){flex-wrap:wrap!important}
@@ -278,3 +283,43 @@ body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-sp
  body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList [data-stock-id][data-stock-id] > .atk-lv.atk-lv-row{margin-left:0!important;order:1!important}
  body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .qty{margin-left:auto!important}
 }
+
+/* 第61回 (Muse B-2): at 200% text (320–430 px) the bottom-nav labels overlapped or were cut, a view button's label was
+   cut, and stock names in the compact views were cut with "…". Nothing is made smaller: labels and names wrap instead,
+   and the page's bottom space follows the real height of the navigation (display.js sets --atk-nav-h). Colours, cards
+   and the arrangement stay as they are; at normal text everything still fits on one line as before. */
+.app{padding-bottom:calc(var(--atk-nav-h,86px) + 12px)!important}
+/* baby-focus-v17 forces nowrap with body.atk-v17 .tabs .tab:not([data-p="add"]) (!important), so this needs a stronger selector. */
+html body .tabs .tab.tab,html body .tabs .tab.tab:not([data-p="add"]){white-space:normal!important;overflow-wrap:anywhere;text-align:center;line-height:1.15!important}
+#pg-stock .atk-stock-view button{white-space:normal;overflow-wrap:anywhere}
+.atk-row-cat{white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+html.atk-large-text body #pg-stock.atk-stock-list-mode #stockList [data-stock-id].atk-row-compact .name,
+html.atk-large-text body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name,
+html.atk-large-text body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-split .atk-nm-head{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;display:block!important;-webkit-line-clamp:unset!important;height:auto!important}
+html.atk-large-text body.atk-v17 #stockList .bf-stock-card .name{display:block!important;-webkit-line-clamp:unset!important;overflow:visible!important}
+.atk-text-probe{position:absolute;left:-9999px;top:0;font-size:16px;line-height:1;pointer-events:none}
+@supports (font:-apple-system-body){.atk-text-probe{font:-apple-system-body}}
+/* 第61回 (Muse C-3): unregistered consumables in the packing check, with their own add buttons. */
+.atk-pack-unreg{margin:8px 0;padding:8px;border-radius:12px;background:#FBF7F5}
+.atk-pack-unreg ul{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:6px}
+.atk-pack-unreg li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.atk-pack-unreg li .atk-pack-cand-name{flex:1 1 8em;min-width:0;overflow-wrap:anywhere}
+
+/* Keep the label inside the tab's flex box, including WebKit at enlarged text sizes. WebKit sizes a centred flex
+   item by its min-content (overflow-wrap:anywhere does not shrink it there), so the span takes the tab's full
+   width and the label wraps inside it instead of running into the next tab. */
+html body .tabs .tab.tab > span:not([hidden]){width:100%;min-width:0;max-width:100%;flex-shrink:0;white-space:normal;overflow-wrap:anywhere;word-break:normal;line-break:anywhere}
+/* WebKit sizes the nav's grid row from the label's single-line height when the tab is a column flex box, so a
+   label that wraps at enlarged text spilled past the tab's bottom edge. Block layout lets the tab, the row and
+   the nav grow with the wrapped label; at normal text the icon and one-line label sit as before. */
+html body .tabs .tab.tab.tab{display:block!important}
+/* The nav is a flex row, not a grid: WebKit sizes a grid row from the tab's single-line label height, while a
+   flex row grows to the tallest tab at its real (wrapped) height. Five equal tabs either way. */
+html body nav.tabs{display:flex}
+html body nav.tabs .tab.tab{flex:1 1 0;min-width:0;align-self:flex-start}
+/* WebKit also sizes the flex row's height from the labels' single-line height, so at enlarged text the wrapped
+   two-line label needs the room the icon and padding take at normal size: smaller icon, tighter padding. */
+html.atk-large-text body nav.tabs .tab.tab{padding-top:2px!important;padding-bottom:2px!important}
+html.atk-large-text body nav.tabs .tab.tab > svg{width:18px;height:18px;margin-bottom:3px}
+html body .tabs .tab.tab > svg{display:block;margin:0 auto 5px}
+html body .tabs .tab.tab > span:not([hidden]){display:block;width:auto}

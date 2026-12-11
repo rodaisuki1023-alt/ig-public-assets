@@ -134,21 +134,67 @@ function renderLastPurchase(){
  const live=lastPurchase&&(lastBusy||withinUndo(lastPurchase.at));
  if(!live){if(lastPurchase&&undo===lastPurchase.run)clearUndo();lastPurchase=null}
  if(!anchor||!live){b?.remove();return}
- if(!b){b=doc.createElement('div');b.id='atkLastPurchaseUndo';b.className='atk-last-purchase';anchor.before(b)}
+ // 第38回: the panel is built once and then only updated. Rebuilding it with innerHTML replaced the 取り消す button, so a
+ // redraw between the press and the release (the minute tick, a return to the app) lost the tap: no click reached it.
+ if(!b){b=doc.createElement('div');b.id='atkLastPurchaseUndo';b.className='atk-last-purchase';
+  const k=doc.createElement('button');k.type='button';k.setAttribute('data-atk-last-undo','');b.append(doc.createElement('span'),k);anchor.before(b)}
  // Which purchase this panel is (Work 7th, WebKit): A's late answer can never redraw it as A.
  b.dataset.atkLastFor=String(lastPurchase.seq);
- const e=elapsed(lastPurchase.at),min=Math.max(1,Math.round(e/60000));
- b.innerHTML='<span>直前の「買った」：'+esc(lastPurchase.label)+'（約'+min+'分前・あと'+Math.max(1,Math.ceil((LAST_PURCHASE_MS-e)/60000))+'分取り消せます）</span><button type="button" data-atk-last-undo'+(lastBusy?' disabled':'')+'>'+(lastBusy?'取り消し中…':'取り消す')+'</button>'+(lastPurchase.error?'<p role="alert">'+esc(lastPurchase.error)+'</p>':'');
+ // 第61回 (Muse P3): right after a purchase it said 「約1分前」; under a minute it now says 「たった今」.
+ const e=elapsed(lastPurchase.at),min=Math.max(1,Math.round(e/60000)),ago=e<60000?'たった今':'約'+min+'分前';
+ const label=b.querySelector('span'),k=b.querySelector('[data-atk-last-undo]');
+ // 第41回 (WebKit CI): write a text only when it changes. Assigning textContent replaces the text node even when the text
+ // is the same, and WebKit does not deliver a click whose pressed node was removed: a redraw during a press lost the tap.
+ const setText=(el,t)=>{if(el.textContent!==t)el.textContent=t};
+ setText(label,'直前の「買った」：'+lastPurchase.label+'（'+ago+'・あと'+Math.max(1,Math.ceil((LAST_PURCHASE_MS-e)/60000))+'分取り消せます）');
+ if(k.disabled!==lastBusy)k.disabled=lastBusy;setText(k,lastBusy?'取り消し中…':'取り消す');
+ let alert=b.querySelector('p[role="alert"]');
+ if(lastPurchase.error){if(!alert){alert=doc.createElement('p');alert.setAttribute('role','alert');b.append(alert)}setText(alert,lastPurchase.error)}else alert?.remove();
  // Redraw at the deadline (and each minute for the label). Timers stall in the background, so
  // returning to the page also redraws (visibilitychange/pageshow below), and the start re-checks.
- if(!lastBusy)lastTimer=setTimeout(renderLastPurchase,Math.max(50,Math.min(60000,LAST_PURCHASE_MS-e)));
+ if(!lastBusy)lastTimer=setTimeout(renderLastPurchase,Math.max(50,Math.min(e<60000?60000-e:60000,LAST_PURCHASE_MS-e)));
+}
+// 第39回 / 第40回: the button is reused across redraws (第38回), so a click must be tied to the purchase it was PRESSED on.
+// Presses come from Pointer Events only (pointerId, pointerType). On touch, the compatibility mousedown/mouseup arrive
+// only after the finger is lifted, so a mousedown must never re-target a press (第39回 C did, and B was undone: found by
+// the coordinator's touch check). Browsers without Pointer Events use touch events, and a mousedown right after a touch is
+// ignored. A keyboard or assistive-technology activation (detail 0, no press) acts on the purchase shown.
+const HAS_POINTER=typeof root.PointerEvent==='function';
+let presses=[],lastTouchAt=0;   // {id, seq, up, cancelled}: presses made on the 取り消す button since its last click
+function pressDown(id,e){
+ presses=presses.filter(p=>!p.up);   // a released press that got no click (the finger slid off) is forgotten
+ if(e.target?.closest?.('[data-atk-last-undo]'))presses.push({id,seq:lastPurchase?lastPurchase.seq:null,up:false,cancelled:false});
+}
+function pressEnd(id,cancelled){for(const p of presses)if(p.id===id){p.up=true;if(cancelled)p.cancelled=true}}
+if(HAS_POINTER){
+ doc.addEventListener('pointerdown',e=>pressDown('p'+e.pointerId,e),true);
+ doc.addEventListener('pointerup',e=>pressEnd('p'+e.pointerId,false),true);
+ doc.addEventListener('pointercancel',e=>pressEnd('p'+e.pointerId,true),true);
+}else{
+ doc.addEventListener('touchstart',e=>{lastTouchAt=Date.now();for(const t of e.changedTouches||[])pressDown('t'+t.identifier,e)},true);
+ doc.addEventListener('touchend',e=>{lastTouchAt=Date.now();for(const t of e.changedTouches||[])pressEnd('t'+t.identifier,false)},true);
+ doc.addEventListener('touchcancel',e=>{for(const t of e.changedTouches||[])pressEnd('t'+t.identifier,true)},true);
+ doc.addEventListener('mousedown',e=>{if(Date.now()-lastTouchAt>=1000)pressDown('m',e)},true);
+ doc.addEventListener('mouseup',()=>pressEnd('m',false),true);
+}
+// 'ok' only when every press behind a physical click was made on `lp` and none was cancelled. A click whose press is
+// unknown, cancelled or made on another purchase undoes nothing (the safe side: the person taps again).
+function pressVerdict(e,lp){
+ const mine=presses;presses=[];
+ if(e.detail===0)return 'ok';
+ if(!mine.length)return 'unknown';
+ if(mine.some(p=>p.cancelled))return 'cancelled';
+ return mine.every(p=>p.seq===lp.seq)?'ok':'changed';
 }
 doc.addEventListener('click',async e=>{
  const t=e.target.closest?.('[data-atk-last-undo]');const lp=lastPurchase;if(!t||!lp||lp.busy)return;
+ const verdict=pressVerdict(e,lp);
+ if(verdict==='changed'){message('表示が「'+lp.label+'」に変わったため、取り消していません。取り消す場合は、もう一度押してください。');return}
+ if(verdict!=='ok'){if(verdict==='unknown')message('取り消していません。取り消す場合は、もう一度押してください。');return}
  if(!withinUndo(lp.at)){renderLastPurchase();message(EXPIRED_TEXT);return}
  lp.busy=true;lp.error=null;renderLastPurchase();
  // Whatever happens, only THIS purchase's state is touched when the answer comes back.
- try{await lp.run();if(lastPurchase===lp)lastPurchase=null;clearUndo(lp.run);message('直前の「買った」を取り消しました')}
+ try{const focus=await lp.run();if(lastPurchase===lp)lastPurchase=null;clearUndo(lp.run);if(focus&&doc.activeElement===doc.body)focus();message('直前の「買った」を取り消しました')}
  catch(err){lp.error=err.message||'取り消せませんでした。'}
  finally{lp.busy=false;if(lastPurchase===lp||!lastPurchase)renderLastPurchase()}
 });
@@ -201,14 +247,72 @@ function applyConfirmedRepairs(){
 doc.addEventListener('atokore-household-updated',applyConfirmedRepairs);
 doc.addEventListener('visibilitychange',()=>{if(doc.visibilityState==='visible')applyConfirmedRepairs()});
 root.addEventListener?.('pageshow',()=>applyConfirmedRepairs());
+// 第61回 (Muse C-1): a fast double tap on 「✓ 買った」 must buy once. After the first tap the row leaves the list and the
+// undo bar / last-purchase panel or the next row's 「買った」 can land under the same finger, so the second tap undid the
+// purchase or bought another product (reproduced at 80/250/500 ms on L). For a short time after a purchase, a second
+// pointer activation on the SAME spot is not delivered, touch or mouse. Keyboard and assistive-technology activations
+// (detail 0) still act at once, other places on the screen still work, and a deliberate tap after the guard (buying the
+// next row, or 元に戻す) works as before. The guard is longer than the 500 ms double tap Muse measured, short enough
+// not to feel like a lock; the undo bar stays for 20 s, so a deliberate undo right after the window still lands.
+// 第76回 refined how "the same spot" is judged (press origin and pointer travel, guarded controls only); see below.
+// 第76回: the guard now separates the tail of a double tap from a deliberate press by WHERE the press
+// started, not by time and radius alone. Measured in a real browser (390x844): the 「買った」 button centre
+// and the undo bar's 元に戻す centre are only 28 px apart, and a deliberate press on 元に戻す lands 82 ms
+// after the purchase click, so an 800 ms / 48 px blanket block also swallowed deliberate undos, next
+// purchases and unrelated controls (23 CI tests). A double tap's tail presses the SAME spot again
+// (distance ~0, and for a mouse no pointer travel), while a deliberate press aims at another button:
+// its press starts 28 px away (the neighbouring button centre) and a mouse travels to get there.
+// The block therefore applies only to the two controls a tail can harm (the bar's 元に戻す and the
+// purchase buttons), only when the press began within a small radius of the purchase spot (mouse 12 px,
+// touch 20 px — both below the 28 px button-centre distance) and, for a mouse, without pointer travel.
+// Everything else passes inside the window: the shopping-page 取り消す keeps its own press-origin
+// protection (pressVerdict) and stays usable at once, navigation and unrelated controls work, and
+// keyboard / assistive-technology activations (detail 0) still act at once. A press that began before
+// the bar existed cannot target its button, so it never undoes through the bar. A deliberate guarded
+// press that passes ends the guard, so buy -> undo -> buy the same row again works inside the window.
+// The remaining ambiguous case (a touch press landing within 20 px of the purchase spot on purpose)
+// is absorbed by the two undo routes: the shopping-page button at once, the bar after the window.
+const TAP_GUARD_MS=800,TAP_GUARD_MOUSE_PX=12,TAP_GUARD_TOUCH_PX=20;
+let tapNow=null,tapGuard=null,lastTouch=0,lastPress=null;
+// The input that produced a click: a touch is seen as pointerdown(pointerType touch) or touchstart just before it.
+root.addEventListener?.('pointerdown',e=>{if(e.pointerType==='touch')lastTouch=Date.now()},true);
+root.addEventListener?.('touchstart',()=>{lastTouch=Date.now()},{capture:true,passive:true});
+// Press origin of the next click (where and how the press began), mirroring the press tracking above.
+function notePress(x,y,type){lastPress={x,y,t:Date.now(),type}}
+if(HAS_POINTER){
+ root.addEventListener?.('pointerdown',e=>notePress(e.clientX,e.clientY,e.pointerType||'mouse'),true);
+ // A mouse that travelled away from the purchase spot is aiming at another control, not bouncing.
+ root.addEventListener?.('pointermove',e=>{if(tapGuard&&(e.pointerType==='mouse'||e.pointerType==='pen')&&Math.hypot(e.clientX-tapGuard.x,e.clientY-tapGuard.y)>TAP_GUARD_MOUSE_PX)tapGuard.moved=true},true);
+}else{
+ root.addEventListener?.('touchstart',e=>{const t=e.changedTouches?.[0];if(t)notePress(t.clientX,t.clientY,'touch')},{capture:true,passive:true});
+ root.addEventListener?.('mousedown',e=>notePress(e.clientX,e.clientY,'mouse'),true);
+ root.addEventListener?.('mousemove',e=>{if(tapGuard&&Math.hypot(e.clientX-tapGuard.x,e.clientY-tapGuard.y)>TAP_GUARD_MOUSE_PX)tapGuard.moved=true},true);
+}
+// Only these controls can be harmed by a double tap's tail: undoing through the bar, or buying again.
+const guardedTarget=e=>e.target?.closest?.('[data-atk-undo-run],.stableBuyStock,#buyDoneV125h,[data-ft-bought]')||null;
+const isTouch=()=>Date.now()-lastTouch<1000;
+root.addEventListener?.('click',e=>{
+ const press=lastPress;lastPress=null;
+ if(tapGuard&&Date.now()<tapGuard.until&&e.detail>0&&guardedTarget(e)){
+  const type=press?.type||(isTouch()?'touch':'mouse');
+  const px=press?press.x:e.clientX,py=press?press.y:e.clientY;
+  const dist=Math.hypot(px-tapGuard.x,py-tapGuard.y);
+  const aimed=type==='touch'?dist>TAP_GUARD_TOUCH_PX:(tapGuard.moved||dist>TAP_GUARD_MOUSE_PX);
+  if(!aimed){e.preventDefault();e.stopImmediatePropagation();tapNow=null;return}
+  tapGuard=null;   // a deliberate guarded press ends the guard (buy -> undo -> buy again)
+ }
+ tapNow=e.detail>0?{x:e.clientX,y:e.clientY,t:Date.now(),touch:isTouch()}:null;
+},true);
+doc.addEventListener('atokore-page-changed',()=>{tapGuard=null});
+function guardSameSpot(){if(tapNow&&Date.now()-tapNow.t<1000)tapGuard={x:tapNow.x,y:tapNow.y,touch:tapNow.touch,moved:false,until:Date.now()+TAP_GUARD_MS}}
 function offerUndo(label,run){
  clearUndo();root.AtokoreNotices.hide();undo=run;
  const node=doc.createElement('div');node.id='atkUndoBar';node.className='atk-undo-bar';
  const text=doc.createElement('span');text.setAttribute('role','status');text.textContent=label;
- const button=doc.createElement('button');button.type='button';button.textContent='元に戻す';
+ const button=doc.createElement('button');button.type='button';button.textContent='元に戻す';button.setAttribute('data-atk-undo-run','');
  button.addEventListener('click',async()=>{
   if(button.disabled||undo!==run)return;button.disabled=true;clearTimeout(undoTimer);
-  try{await run();clearUndo(run);message('直前の操作を元に戻しました')}
+  try{const focus=await run();clearUndo(run);if(focus&&doc.activeElement===doc.body)focus();message('直前の操作を元に戻しました')}
   catch(e){
    // Only this bar shows the error and gets more time; a newer bar is left as it is.
    if(undo!==run)return;
@@ -232,9 +336,12 @@ for(const [name,key] of [['adj','items'],['badj','buys']]){
 for(const name of ['buyOneToStockV125H','bought']){
  const original=root[name];if(typeof original!=='function')continue;
  root[name]=function(...args){
+  const focused=doc.activeElement;
+  const keyboardRow=focused?.matches('.stableBuyStock:focus-visible')?focused.closest('[data-buy-id]'):null;
   const before=snapshot(),result=original.apply(this,args),after=snapshot();
   const removed=before.buys.filter(x=>!after.buys.some(y=>String(y.id)===String(x.id)));
   if(!removed.length)return result;
+  guardSameSpot();
   // Rows that did not exist before were created by this purchase; undo removes them entirely.
   const changes=after.items.flatMap(b=>{const a=before.items.find(x=>String(x.id)===String(b.id));const delta=Number(b.qty)-(Number(a?.qty)||0);
    const e=addedEntries(a,b),track=e.length?{entries:e}:{};
@@ -248,7 +355,7 @@ for(const name of ['buyOneToStockV125H','bought']){
    if(done)throw Error('この購入はすでに取り消しました。');
    if(running)throw Error('取り消しを処理しています。');
    if(!withinUndo(at)){if(lastPurchase?.run===runUndo)lastPurchase=null;renderLastPurchase();throw Error(EXPIRED_TEXT)}
-   running=true;try{await undoOnce()}finally{running=false}
+   running=true;try{return await undoOnce()}finally{running=false}
   };
   const undoOnce=async()=>{
    if(shared){
@@ -269,13 +376,29 @@ for(const name of ['buyOneToStockV125H','bought']){
    }
    if(root.AtokoreHousehold?.homeState?.().joined)throw Error('家族共有の開始後は、この端末だけの購入を戻せません。');
    const next=inverseCounters(snapshot(),changes);
-   for(const b of removed){if(next.buys.some(x=>String(x.id)===String(b.id)))throw Error('買い物リストが変わったため戻せません。');next.buys.push(copy(b))}
+   for(const b of removed){
+    if(next.buys.some(x=>String(x.id)===String(b.id)))throw Error('買い物リストが変わったため戻せません。');
+    const at=before.buys.indexOf(b);
+    const later=new Set(before.buys.slice(at+1).map(x=>String(x.id)));
+    const index=next.buys.findIndex(x=>later.has(String(x.id)));
+    next.buys.splice(index<0?next.buys.length:index,0,copy(b));
+   }
    persist(next);log('「買った」を取り消し',removed.map(x=>x.name).join('、'),{refs:removed.map(x=>({id:x.id,kind:'buy',name:x.name,unit:x.unit})),change:'買い物リストに戻した'});
    finish();
+   return ()=>{
+    if(!doc.getElementById('pg-buy')?.classList.contains('on'))return;
+    const row=[...doc.querySelectorAll('[data-buy-id]')].find(n=>n.dataset.buyId===String(removed[0].id));
+    (row?.querySelector('.stableBuyStock')||doc.getElementById('buyName'))?.focus();
+   };
   };
   offerUndo(removed.length+'商品を「買った」にしました',runUndo);
   lastPurchase={label:removed.map(x=>x.name).slice(0,2).join('、')+(removed.length>2?' ほか'+(removed.length-2)+'商品':''),run:runUndo,at,seq:++lastSeq};
   renderLastPurchase();
+  if(keyboardRow&&!keyboardRow.isConnected&&doc.getElementById('pg-buy')?.classList.contains('on')){
+   const index=before.buys.findIndex(b=>String(b.id)===keyboardRow.dataset.buyId);
+   const controls=doc.querySelectorAll('#buyList .stableBuyStock');
+   (controls[Math.min(index,controls.length-1)]||doc.getElementById('buyName'))?.focus();
+  }
   return result;
  };
 }

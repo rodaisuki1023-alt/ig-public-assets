@@ -1,7 +1,7 @@
 // W2 item 0: confirmations that used native confirm() now use the app's own dialog. These run with
 // native dialogs dismissed at once (as in in-app browsers / review tools) and fail if one appears.
 const { test, expect } = require('@playwright/test');
-const { APP, KEY, HISTORY, stored, baseState, appConfirm } = require('./helpers.cjs');
+const { APP, KEY, HISTORY, stored, historyEntries, baseState, appConfirm } = require('./helpers.cjs');
 
 async function openWithoutNativeDialogs(page, values) {
   page.__errors = []; page.__native = [];
@@ -47,9 +47,9 @@ test('clearing the history asks in the app and cancel keeps it', async ({ page }
   await page.evaluate(() => window.openAtokoreHistory());
   await page.evaluate(() => window.clearAtokoreHistory());
   expect(await appConfirm(page, false)).toContain('操作履歴をすべて消去しますか？');
-  expect(await page.evaluate(k => JSON.parse(localStorage.getItem(k)).length, HISTORY)).toBe(1);
+  expect((await historyEntries(page)).length).toBe(1);
   await page.evaluate(() => window.clearAtokoreHistory());
   await appConfirm(page, true);
-  await expect.poll(() => page.evaluate(k => JSON.parse(localStorage.getItem(k)).length, HISTORY)).toBe(0);
+  await expect.poll(async () => (await historyEntries(page)).length).toBe(0);
   expect(page.__native).toEqual([]);
 });

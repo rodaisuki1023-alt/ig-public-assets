@@ -57,9 +57,10 @@ for (const [width, height] of [[320, 568], [375, 560], [390, 844], [430, 932]]) 
   });
 }
 
-test('closing the card saves nothing and it stays closed; with saved data it never appears', async ({ page }) => {
+test('manual registration opens stock entry in one tap; closing the guide saves no stock', async ({ page }) => {
   await open(page);
   await page.click('[data-ob-later]');
+  await expect(page.locator('#pg-add')).toBeVisible();
   await expect(card(page)).toHaveCount(0);
   expect(await stored(page)).toBeNull();
   await page.reload();
@@ -310,7 +311,9 @@ test('shopping-list-only households keep a stock setup entry until they explicit
  await page.reload();
  await expect(card(page)).toBeVisible();
  await page.click('[data-ob-later]');
+ await expect(page.locator('#pg-add')).toBeVisible();
  await expect(card(page)).toHaveCount(0);
+ await go(page,'home');
  await expect(page.locator('#atkObReopen')).toBeVisible();
  await page.click('#atkObReopen');
  await expect(card(page)).toBeVisible();

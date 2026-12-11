@@ -103,3 +103,201 @@ test('① a late cache write of this version that is older than the committed st
   expect(page.__errors).toEqual([]);
 });
 });
+
+async function delayFirstJournalRead(page) {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('__qaDelayedJournalRead')) return;
+    sessionStorage.setItem('__qaDelayedJournalRead', '1');
+    const get = IDBObjectStore.prototype.get;
+    let delay = true;
+    IDBObjectStore.prototype.get = function(key) {
+      const request = get.call(this, key);
+      if (delay && this.name === 'state' && this.transaction.mode === 'readonly') {
+        delay = false;
+        Object.defineProperty(request, 'onsuccess', {
+          set(listener) {
+            request.addEventListener('success', event => {
+              window.releaseInitialStockRead = () => listener.call(request, event);
+            }, { once: true });
+          },
+        });
+      }
+      return request;
+    };
+  });
+}
+
+test('an early stock edit cannot commit before the journal imports the saved stock', async ({ page }) => {
+  await delayFirstJournalRead(page);
+  await open(page, { [KEY]: baseState() });
+  await page.waitForFunction(() => typeof window.releaseInitialStockRead === 'function');
+  await go(page, 'stock');
+  const { shown, saved } = await page.evaluate(async () => {
+    adj(2, 1);
+    const shown = document.querySelector('#stockList [data-stock-id="2"] .qty b')?.textContent;
+    const earlyFlush = AtokoreJournal.flush();
+    // The IndexedDB read is held so a premature flush can finish before startup.
+    await Promise.race([earlyFlush, new Promise(resolve => setTimeout(resolve, 250))]);
+    window.releaseInitialStockRead();
+    await AtokoreJournal.ready;
+    await earlyFlush;
+    await AtokoreJournal.flush();
+    const saved = (await AtokoreJournal.readStored()).items.map(({ id, qty }) => [id, qty]);
+    return { shown, saved };
+  });
+  expect(shown).toBe('3袋');
+  expect(saved).toEqual([[1, 1], [2, 3], [3, 6]]);
+  await expect(page.locator('#stockList [data-stock-id="2"] .qty b')).toHaveText('3袋');
+  expect(page.__errors).toEqual([]);
+});
+
+test('multiple early edits survive startup and reload without dropping any collection', async ({ page }) => {
+  await delayFirstJournalRead(page);
+  await open(page, { [KEY]: baseState() });
+  await page.waitForFunction(() => typeof window.releaseInitialStockRead === 'function');
+  await go(page, 'stock');
+  const { shown, saved } = await page.evaluate(async () => {
+    adj(2, 1);
+    adj(2, 1);
+    adj(1, 1);
+    const shown = document.querySelector('#stockList [data-stock-id="2"] .qty b')?.textContent;
+    const earlyFlush = AtokoreJournal.flush();
+    // The IndexedDB read is held so a premature flush can finish before startup.
+    await Promise.race([earlyFlush, new Promise(resolve => setTimeout(resolve, 250))]);
+    window.releaseInitialStockRead();
+    await AtokoreJournal.ready;
+    await earlyFlush;
+    await AtokoreJournal.flush();
+    const saved = await AtokoreJournal.readStored();
+    return { shown, saved };
+  });
+  expect(shown).toBe('4袋');
+  const verify = state => {
+    expect(state.items.map(({ id, qty }) => [id, qty])).toEqual([[1, 2], [2, 4], [3, 6]]);
+    expect(state.buys).toEqual(baseState().buys);
+    expect(state.routines).toEqual(baseState().routines);
+  };
+  verify(saved);
+  await expect(page.locator('#stockList [data-stock-id="2"] .qty b')).toHaveText('4袋');
+  await page.reload();
+  await page.evaluate(() => AtokoreJournal.ready);
+  verify(await page.evaluate(() => AtokoreJournal.readStored()));
+  expect(page.__errors).toEqual([]);
+});
+
+test('interrupted first migration replays early stock changes exactly once', async ({ page }) => {
+  await delayFirstJournalRead(page);
+  await open(page, { [KEY]: baseState() });
+  await page.waitForFunction(() => typeof window.releaseInitialStockRead === 'function');
+  await go(page, 'stock');
+  await page.evaluate(() => { adj(2, 1); adj(1, 1); adj(2, 1); });
+  await expect(page.locator('#stockList [data-stock-id="2"] .qty b')).toHaveText('4袋');
+  // Abort the first load with edits in the cache and WAL, before IndexedDB can be seeded.
+  await page.reload();
+  expect(await page.evaluate(() => AtokoreJournal.ready)).toBe(true);
+  const saved = await page.evaluate(() => AtokoreJournal.readStored());
+  expect(saved.items.map(({ id, qty }) => [id, qty])).toEqual([[1, 2], [2, 4], [3, 6]]);
+  expect(saved.buys).toEqual(baseState().buys);
+  expect(saved.routines).toEqual(baseState().routines);
+  await page.reload();
+  expect(await page.evaluate(() => AtokoreJournal.ready)).toBe(true);
+  expect(await page.evaluate(() => AtokoreJournal.readStored())).toEqual(saved);
+});
+
+test('an unseeded legacy interruption keeps its cache and WAL instead of applying an ambiguous edit', async ({ page }) => {
+  await delayFirstJournalRead(page);
+  const state = baseState();
+  state.items.find(item => item.id === 2).qty = 3;
+  const legacyKey = KEY + ':wal:legacy-fixture';
+  const legacy = { tab: 'legacy-fixture', at: Date.now(), ops: [
+    { id: 'legacy-op', c: 'items', r: '2', t: 'add', f: 'qty', d: 1 },
+  ] };
+  await open(page, { [KEY]: state, [legacyKey]: legacy });
+  await page.waitForFunction(() => typeof window.releaseInitialStockRead === 'function');
+  await page.evaluate(() => adj(2, 1));
+  await expect(page.locator('#atkSafetyBanner')).toContainText('保存できませんでした');
+  expect(await page.evaluate(async () => {
+    window.releaseInitialStockRead();
+    return AtokoreJournal.ready;
+  })).toBe(false);
+  const preserved = await page.evaluate(({ key, wal }) => ({
+    cache: JSON.parse(localStorage.getItem(key)),
+    log: JSON.parse(localStorage.getItem(wal)),
+    seed: localStorage.getItem(key + ':journal-seed-v51'),
+  }), { key: KEY, wal: legacyKey });
+  expect(preserved).toEqual({ cache: state, log: legacy, seed: null });
+});
+
+test('legacy direct saves refuse and preserve the previous cache if writing the WAL fails', async ({ page }) => {
+  await delayFirstJournalRead(page);
+  await open(page, { [KEY]: baseState() });
+  await page.waitForFunction(() => typeof window.releaseInitialStockRead === 'function');
+  const outcome = await page.evaluate(key => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(k, v) {
+      if (k.startsWith(key + ':wal:')) throw new Error('synthetic WAL quota');
+      return write.call(this, k, v);
+    };
+    const draft = JSON.parse(localStorage.getItem(key));
+    draft.items.find(item => item.id === 2).qty = 9;
+    try { localStorage.setItem(key, JSON.stringify(draft)); return 'accepted'; }
+    catch { return 'refused'; }
+  }, KEY);
+  expect(outcome).toBe('refused');
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)), KEY)).toEqual(baseState());
+  await page.reload();
+  expect(await page.evaluate(() => AtokoreJournal.ready)).toBe(true);
+  expect(await page.evaluate(() => AtokoreJournal.readStored())).toEqual(baseState());
+});
+
+test('beforeunload guard fires while a save is pending and stays silent once committed', async ({ page }, info) => {
+  await delayFirstJournalRead(page);
+  await open(page, { [KEY]: baseState() });
+  await page.waitForFunction(() => typeof window.releaseInitialStockRead === 'function');
+  await go(page, 'stock');
+  await page.evaluate(() => adj(2, 1));
+  await expect(page.locator('#stockList [data-stock-id="2"] .qty b')).toHaveText('3袋');
+  expect(await page.evaluate(() => AtokoreJournal.pendingCount())).toBeGreaterThan(0);
+  // The guard's condition itself: a synthetic beforeunload is prevented while the save is pending.
+  expect(await page.evaluate(() => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  })).toBe(true);
+  // Real dialog flow: dismissing keeps the user on the page with the edit intact.
+  const types = [];
+  let mode = 'dismiss';
+  page.removeAllListeners('dialog');
+  page.on('dialog', async d => { types.push(d.type()); if (mode === 'accept') await d.accept(); else await d.dismiss(); });
+  const dismissedReload = page.reload().catch(() => null);
+  const sawDialog = await expect.poll(() => types.length, { timeout: 5000 }).toBeGreaterThan(0).then(() => true).catch(() => false);
+  if (sawDialog) {
+    expect(types[0]).toBe('beforeunload');
+    await Promise.race([dismissedReload, new Promise(resolve => setTimeout(resolve, 1000))]);
+    expect(await page.evaluate(() => typeof window.releaseInitialStockRead)).toBe('function');   // same document: navigation was cancelled
+    await expect(page.locator('#stockList [data-stock-id="2"] .qty b')).toHaveText('3袋');
+  } else {
+    // WebKit may not surface beforeunload as a Playwright dialog; the synthetic check above covers the guard there.
+    expect(info.project.name).toBe('webkit');
+    await dismissedReload;
+    await page.evaluate(() => AtokoreJournal.ready);
+  }
+  // Accepting leaves, and the pending edit replays exactly once.
+  mode = 'accept';
+  await page.reload();
+  expect(await page.evaluate(() => AtokoreJournal.ready)).toBe(true);
+  expect((await page.evaluate(() => AtokoreJournal.readStored())).items.find(x => x.id === 2).qty).toBe(3);
+  // Once committed, the guard is silent: no prevention, no dialog.
+  await page.evaluate(() => AtokoreJournal.flush());
+  expect(await page.evaluate(() => AtokoreJournal.pendingCount())).toBe(0);
+  expect(await page.evaluate(() => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  })).toBe(false);
+  types.length = 0;
+  await page.reload();
+  await page.evaluate(() => AtokoreJournal.ready);
+  expect(types).toEqual([]);
+  expect(page.__errors).toEqual([]);
+});
