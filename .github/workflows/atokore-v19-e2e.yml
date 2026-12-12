@@ -175,7 +175,7 @@ jobs:
           node --test tests/atokore-batch-review-v36.test.cjs
           node --test --test-concurrency=1 tests/atokore-household-core.test.cjs tests/atokore-household-sync.test.cjs tests/atokore-household-sql.test.cjs tests/atokore-entitlements-sql.test.cjs tests/atokore-history-w2-sql.test.cjs tests/atokore-receipt-imports-sql.test.cjs tests/atokore-household-guest-v42.test.cjs
           node --test tests/atokore-household-google-v40.test.cjs
-          node --test tests/atokore-home-v43.test.cjs tests/atokore-polish-v44.test.cjs tests/atokore-muse-v45.test.cjs
+          node --test tests/atokore-home-v43.test.cjs tests/atokore-polish-v44.test.cjs tests/atokore-muse-v45.test.cjs tests/atokore-distinct-tail-r78.test.cjs
           node tests/atokore-actions.integration.test.cjs
           node tests/atokore-receipt-input.test.cjs
           node tests/atokore-receipt-product-names.test.cjs
@@ -250,14 +250,15 @@ jobs:
               export E2E_LEGACY_ROOT="$RUNNER_TEMP/legacy-previews"
               # Checkout and browser container can use different UIDs; trust only this checkout.
               legacy_git=(git -c "safe.directory=$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE")
-              for rev in 8fe77870afd1f2295063d7a7c9e0058bd627b641 a055ecbd18bc0e4e76df4e7e4a5fe94512e18cd9 0087bda030cf906a5e51517388c5ecdcb7c51ed3 2fff45ef046cf6158ed00e2a51f1c192ea4f63d3; do
+              for rev in 8fe77870afd1f2295063d7a7c9e0058bd627b641 a055ecbd18bc0e4e76df4e7e4a5fe94512e18cd9 0087bda030cf906a5e51517388c5ecdcb7c51ed3 2fff45ef046cf6158ed00e2a51f1c192ea4f63d3 176a938cff17b3723860361c48644098058488d0; do
                 short="$("${legacy_git[@]}" rev-parse --short=7 "$rev")"
                 source="$RUNNER_TEMP/legacy-source/$short"
                 mkdir -p "$source"
                 "${legacy_git[@]}" archive "$rev" atokore-live-v125 scripts/atokore/build-preview.py | tar -x -C "$source"
                 python3 -B -I "$source/scripts/atokore/build-preview.py" "$source/atokore-live-v125" "$E2E_LEGACY_ROOT/$short" 19
               done
-              "${pw[@]}" r68-mixed-history.spec.cjs
+              # 第78回: + 176a938 (the last candidate) and the old-restore / new-undo provenance reproductions
+              "${pw[@]}" r68-mixed-history.spec.cjs r78-legacy-undo.spec.cjs
               ;;
             sharing) "${pw[@]}" household-google-v40 household-sync-v37 ;;
             bundle)
@@ -270,7 +271,7 @@ jobs:
               if [ "$BROWSER" = chromium ]; then specs+=(prep-sets-v51.spec.cjs); fi
               TZ=Asia/Tokyo E2E_TZ=Asia/Tokyo "${pw[@]}" "${specs[@]}"
               ;;
-            *) "${pw[@]}" --grep-invert 'household-(google-v40|sync-v37)\.spec\.cjs' --shard="$PART" ;;
+            *) "${pw[@]}" --grep-invert 'household-(google-v40|sync-v37)\.spec\.cjs|r78-legacy-undo\.spec\.cjs' --shard="$PART" ;;
           esac
       - name: Upload source browser evidence
         if: always()

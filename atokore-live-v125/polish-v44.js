@@ -75,7 +75,7 @@ function sizeTail(name){
  const tail=words.slice(start).join(''),head=words.slice(0,start).join('');
  return head.trim()?[head,tail]:[text,''];
 }
-const api={stockLabel,inverseCounters,foodMonth,foodMonthLabel,foodMonthFor,sizeTail,VIEWS:['cards','list','row']};
+const api={stockLabel,inverseCounters,foodMonth,foodMonthLabel,foodMonthFor,sizeTail,distinctTail,VIEWS:['cards','list','row']};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 root.AtokorePolish=api;
 if(!doc)return;
@@ -272,6 +272,14 @@ root.addEventListener?.('pageshow',()=>applyConfirmedRepairs());
 // press that passes ends the guard, so buy -> undo -> buy the same row again works inside the window.
 // The remaining ambiguous case (a touch press landing within 20 px of the purchase spot on purpose)
 // is absorbed by the two undo routes: the shopping-page button at once, the bar after the window.
+// 第78回 (Muse R77 B1): such a blocked press on the bar is no longer silent. The bar itself says, in its own status
+// line (read by screen readers, no other notice or warning is replaced), that the press was stopped to prevent a
+// double tap and what to do. Nothing else happens: no undo, the bar's 20 s and the purchase's undo deadline are
+// unchanged, and the guard is not ended (a second tail is still stopped).
+// 第78回 (Work R77 Low): a mouse that travelled away and came back to the purchase spot no longer counts as aiming
+// elsewhere: only where the press begins decides (a bounce back within 12 px inside the window is a tail).
+// 第78回 (Muse R77 P3): the bar's × is closed by a pointer only after the window (a tail 22 px off the purchase spot
+// landed on it and closed the bar); keyboard and assistive technology close it at once, as before.
 const TAP_GUARD_MS=800,TAP_GUARD_MOUSE_PX=12,TAP_GUARD_TOUCH_PX=20;
 let tapNow=null,tapGuard=null,lastTouch=0,lastPress=null;
 // The input that produced a click: a touch is seen as pointerdown(pointerType touch) or touchstart just before it.
@@ -281,15 +289,25 @@ root.addEventListener?.('touchstart',()=>{lastTouch=Date.now()},{capture:true,pa
 function notePress(x,y,type){lastPress={x,y,t:Date.now(),type}}
 if(HAS_POINTER){
  root.addEventListener?.('pointerdown',e=>notePress(e.clientX,e.clientY,e.pointerType||'mouse'),true);
- // A mouse that travelled away from the purchase spot is aiming at another control, not bouncing.
- root.addEventListener?.('pointermove',e=>{if(tapGuard&&(e.pointerType==='mouse'||e.pointerType==='pen')&&Math.hypot(e.clientX-tapGuard.x,e.clientY-tapGuard.y)>TAP_GUARD_MOUSE_PX)tapGuard.moved=true},true);
 }else{
  root.addEventListener?.('touchstart',e=>{const t=e.changedTouches?.[0];if(t)notePress(t.clientX,t.clientY,'touch')},{capture:true,passive:true});
  root.addEventListener?.('mousedown',e=>notePress(e.clientX,e.clientY,'mouse'),true);
- root.addEventListener?.('mousemove',e=>{if(tapGuard&&Math.hypot(e.clientX-tapGuard.x,e.clientY-tapGuard.y)>TAP_GUARD_MOUSE_PX)tapGuard.moved=true},true);
 }
 // Only these controls can be harmed by a double tap's tail: undoing through the bar, or buying again.
 const guardedTarget=e=>e.target?.closest?.('[data-atk-undo-run],.stableBuyStock,#buyDoneV125h,[data-ft-bought]')||null;
+const UNDO_BLOCKED_HINT='二度押しを防ぐため、いまの押下は止めました。取り消すときは、もう一度「元に戻す」を押してください。';
+function blockedHint(){
+ const label=doc.querySelector('#atkUndoBar [role="status"]');if(!label)return;
+ let hint=label.querySelector('.atk-undo-hint');
+ if(!hint){hint=doc.createElement('span');hint.className='atk-undo-hint';label.append(hint)}
+ hint.textContent=UNDO_BLOCKED_HINT;
+ // It covers a little of the list above the bar, so it goes after a few seconds (the bar and its deadline stay).
+ clearTimeout(hint._atkTimer);hint._atkTimer=setTimeout(()=>hint.remove(),5000);
+ // The hint is drawn just above the bar (its buttons stay exactly where the finger is); a notice already shown above
+ // the bar moves up above the hint instead of being covered.
+ const top=hint.getBoundingClientRect().top;
+ doc.querySelectorAll('#qaNotice.on,#stableToastV125h.on').forEach(n=>{n.style.bottom=(root.innerHeight-top+8)+'px'});
+}
 const isTouch=()=>Date.now()-lastTouch<1000;
 root.addEventListener?.('click',e=>{
  const press=lastPress;lastPress=null;
@@ -297,14 +315,16 @@ root.addEventListener?.('click',e=>{
   const type=press?.type||(isTouch()?'touch':'mouse');
   const px=press?press.x:e.clientX,py=press?press.y:e.clientY;
   const dist=Math.hypot(px-tapGuard.x,py-tapGuard.y);
-  const aimed=type==='touch'?dist>TAP_GUARD_TOUCH_PX:(tapGuard.moved||dist>TAP_GUARD_MOUSE_PX);
-  if(!aimed){e.preventDefault();e.stopImmediatePropagation();tapNow=null;return}
+  const aimed=type==='touch'?dist>TAP_GUARD_TOUCH_PX:dist>TAP_GUARD_MOUSE_PX;
+  if(!aimed){e.preventDefault();e.stopImmediatePropagation();tapNow=null;if(e.target.closest('[data-atk-undo-run]'))blockedHint();return}
   tapGuard=null;   // a deliberate guarded press ends the guard (buy -> undo -> buy again)
  }
+ // The bar's × inside the window: a pointer press there is a tail (nobody closes a bar 0.8 s after it appeared).
+ if(tapGuard&&Date.now()<tapGuard.until&&e.detail>0&&e.target?.closest?.('[data-atk-undo-close]')){e.preventDefault();e.stopImmediatePropagation();tapNow=null;blockedHint();return}
  tapNow=e.detail>0?{x:e.clientX,y:e.clientY,t:Date.now(),touch:isTouch()}:null;
 },true);
 doc.addEventListener('atokore-page-changed',()=>{tapGuard=null});
-function guardSameSpot(){if(tapNow&&Date.now()-tapNow.t<1000)tapGuard={x:tapNow.x,y:tapNow.y,touch:tapNow.touch,moved:false,until:Date.now()+TAP_GUARD_MS}}
+function guardSameSpot(){if(tapNow&&Date.now()-tapNow.t<1000)tapGuard={x:tapNow.x,y:tapNow.y,touch:tapNow.touch,until:Date.now()+TAP_GUARD_MS}}
 function offerUndo(label,run){
  clearUndo();root.AtokoreNotices.hide();undo=run;
  const node=doc.createElement('div');node.id='atkUndoBar';node.className='atk-undo-bar';
@@ -318,13 +338,16 @@ function offerUndo(label,run){
    if(undo!==run)return;
    text.textContent=e.message||'戻せませんでした。通信状態をご確認ください。';button.disabled=false;clearTimeout(undoTimer);undoTimer=setTimeout(()=>clearUndo(run),30000)}
  });
- const close=doc.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','取り消し案内を閉じる');close.addEventListener('click',()=>clearUndo(run));
+ const close=doc.createElement('button');close.type='button';close.className='atk-undo-close';close.setAttribute('data-atk-undo-close','');close.textContent='×';close.setAttribute('aria-label','取り消し案内を閉じる');close.addEventListener('click',()=>clearUndo(run));
  node.append(text,button,close);doc.body.append(node);undoTimer=setTimeout(()=>clearUndo(run),20000);
 }
 function rememberCounter(before,after,key){
  const changes=[];
  for(const a of before[key]){const b=after[key].find(x=>String(x.id)===String(a.id));if(b&&a.qty!==b.qty)changes.push({key,id:a.id,name:a.name,unit:a.unit,delta:Number(b.qty)-Number(a.qty),usage:(Number(b.usage)||0)-(Number(a.usage)||0)})}
  if(!changes.length)return;
+ // 第78回 (Muse R77 P3): the bar appears where a − / ＋ near the bottom was pressed; a double tap's tail on its
+ // 元に戻す undid the first change. The same double-tap guard as after a purchase stops such a tail (and says so).
+ guardSameSpot();
  offerUndo(changes.length===1?changes[0].name+'の数量を変更しました':'数量を変更しました',()=>{
   persist(inverseCounters(snapshot(),changes));log('数量変更を取り消し',changes.map(c=>c.name).join('、'),{refs:changes.map(c=>({id:c.id,kind:c.key==='buys'?'buy':'item',name:c.name,unit:c.unit})),change:changes.length===1?'数量を'+(changes[0].delta>0?'−':'＋')+Math.abs(changes[0].delta)+(changes[0].unit||'個')+'戻した':undefined});
  });
@@ -432,16 +455,53 @@ function arrangeTop(page,toggle){
 }
 // Names are first written whole; only those that are then cut after two lines (on this phone, with its letters) are
 // split, so a name that fits is shown exactly as it is. All writes, then all reads, then the few splits: one layout.
-function rowName(el,text,row,cut){
- el.classList.remove('atk-nm-split');el.textContent=text;
- if(row&&sizeTail(text)[1])cut.push([el,text]);
+// 第78回 (Muse R77 B2): products whose names start alike (same maker and series, another size, count or 増量) looked the
+// same in 1行表示 and 写真3列 once the name was cut. When another product in the list shares the first words, the words
+// from the first one that differs from any of them to the end are the part that tells them apart; a cut name then shows the shared
+// words on one line and that part, whole and wrapping, under it (nothing is abbreviated or guessed: only the words of
+// the name, in their order). Names that fit, and names no other product shares, are shown exactly as before.
+function distinctTail(text,names){
+ const words=String(text??'').trim().split(/\s+/).filter(Boolean);
+ // The split is at the shortest start shared with another name: the words after it include everything that tells
+ // this product from every other one starting the same way (S / 新生児, then 82枚 / 増量 102枚).
+ let k=0;
+ for(const other of names){
+  if(other===text)continue;
+  const o=String(other??'').trim().split(/\s+/);let i=0;
+  while(i<words.length&&i<o.length&&words[i]===o[i])i++;
+  if(i&&(!k||i<k))k=i;
+ }
+ if(!k||k>=words.length)return null;
+ return [words.slice(0,k).join(' ')+' ',words.slice(k).join(' ')];
+}
+function rowName(el,text,row,cut,names){
+ el.classList.remove('atk-nm-split','atk-nm-distinct');el.textContent=text;
+ const distinct=distinctTail(text,names);
+ if(distinct||row&&sizeTail(text)[1])cut.push([el,text,distinct]);
+}
+// 写真3列 keeps the card's own short label (series, e.g. さらさらケア; type and size are on the line under it). Only when
+// another card would look exactly the same (same label, same line under it) are the words of the full name that tell
+// them apart added after the label (82枚 / 増量 102枚); every other card is unchanged. The full name stays the card's
+// title and its accessible name.
+// A label that is cut after its two lines and starts like another card's label is split like a 1行表示 name (the words
+// that differ are kept visible); a label that fits is shown exactly as before.
+function cardLabel(el){return el?(el.dataset.atkLabel??(el.dataset.atkLabel=el.textContent)):''}
+function cardKey(row){return cardLabel(row.querySelector('.name'))+'\n'+(row.querySelector('.meta')?.textContent||'')}
+function cardName(el,full,twins,labels,cut){
+ const label=cardLabel(el);
+ el.classList.remove('atk-nm-split','atk-nm-distinct');el.textContent=label;
+ const tail=distinctTail(full,twins)?.[1];
+ if(!tail||tail.split(/\s+/).every(w=>label.includes(w))){const d=distinctTail(label,labels);if(d)cut.push([el,label,d]);return}
+ const h=doc.createElement('span'),t=doc.createElement('span');
+ h.className='atk-nm-head';h.textContent=label+' ';t.className='atk-nm-tail';t.textContent=tail;
+ el.classList.add('atk-nm-split','atk-nm-distinct');el.replaceChildren(h,t);if(!el.title)el.title=full;
 }
 function splitCut(cut){
  const over=cut.filter(([el,text])=>el.isConnected&&el.textContent===text&&el.scrollHeight>el.clientHeight+1);
- for(const [el,text] of over){
-  const [head,tail]=sizeTail(text),h=doc.createElement('span'),t=doc.createElement('span');
+ for(const [el,text,distinct] of over){
+  const [head,tail]=distinct||sizeTail(text),h=doc.createElement('span'),t=doc.createElement('span');
   h.className='atk-nm-head';h.textContent=head;t.className='atk-nm-tail';t.textContent=tail;
-  el.classList.add('atk-nm-split');el.replaceChildren(h,t);
+  el.classList.add('atk-nm-split');if(distinct)el.classList.add('atk-nm-distinct');el.replaceChildren(h,t);
  }
 }
 function renderList(){
@@ -455,12 +515,16 @@ function renderList(){
  page.classList.toggle('atk-stock-row-mode',m==='row');
  const data=snapshot().items;
  const rows=[...list.querySelectorAll('[data-stock-id]')],cut=[];
+ const names=data.filter(x=>!root.AtokoreBabyFood?.isRecord(x)).map(x=>x.name);
+ // 写真3列: cards that would look the same (same label and same line under it), by their full names.
+ const twins=new Map(),labels=[];
+ if(m==='cards')for(const row of rows){const item=data.find(x=>String(x.id)===row.dataset.stockId);if(!item||root.AtokoreBabyFood?.isRecord(item))continue;const k=cardKey(row);twins.set(k,[...(twins.get(k)||[]),item.name]);labels.push(cardLabel(row.querySelector('.name')))}
  for(const row of rows){
   const item=data.find(x=>String(x.id)===row.dataset.stockId);if(!item)continue;
   const count=row.querySelector('.bf-stock-count');if(count)count.textContent=stockLabel(item);
-  if(m==='cards')continue;
+  if(m==='cards'){const title=row.querySelector('.name');if(title&&!root.AtokoreBabyFood?.isRecord(item))cardName(title,item.name,twins.get(cardKey(row))||[],labels,cut);continue}
   const title=row.querySelector('.name'),meta=row.querySelector('.meta');
-  if(title){const food=root.AtokoreBabyFood?.isRecord(item);const d=food?root.AtokoreBabyFood.describe(item):null;const text=d?.id?[d.maker,d.name,(root.AtokoreStockSort?.mode?.()||'category')==='category'?'':d.age,d.amount,d.format].filter(Boolean).join(' '):item.name;rowName(title,text,m==='row',cut);title.title=item.name}
+  if(title){const food=root.AtokoreBabyFood?.isRecord(item);const d=food?root.AtokoreBabyFood.describe(item):null;const text=d?.id?[d.maker,d.name,(root.AtokoreStockSort?.mode?.()||'category')==='category'?'':d.age,d.amount,d.format].filter(Boolean).join(' '):item.name;rowName(title,text,m==='row',cut,d?.id?[]:names);title.title=item.name}
   if(meta){meta.textContent=item.qtyBasis==='unopened'?'未開封の予備'+(item.inUse?'・使用中あり':''):'';meta.hidden=!meta.textContent}
   const expiry=row.querySelector('.expiryBadge'),type=item.expType;
   if(expiry&&type&&type!=='期限なし'&&!expiry.textContent.startsWith(type+'：'))expiry.textContent=type+'：'+expiry.textContent;

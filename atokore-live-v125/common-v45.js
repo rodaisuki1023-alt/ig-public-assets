@@ -25,8 +25,8 @@ root.AtokoreNotices={
  show(node,duration){
   if(!node)return;
   this.hide();
-  const undo=document.getElementById('atkUndoBar');
-  node.style.bottom=undo?(root.innerHeight-undo.getBoundingClientRect().top+8)+'px':'';
+  const undo=document.getElementById('atkUndoBar'),hint=undo?.querySelector('.atk-undo-hint');
+  node.style.bottom=undo?(root.innerHeight-Math.min(undo.getBoundingClientRect().top,hint?hint.getBoundingClientRect().top:Infinity)+8)+'px':'';
   node.classList.add('on');
   node._atkNoticeTimer=setTimeout(()=>{node.classList.remove('on');node._atkNoticeTimer=null},Math.max(0,Number(duration)||0));
  }

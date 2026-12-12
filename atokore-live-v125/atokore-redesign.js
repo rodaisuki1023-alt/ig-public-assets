@@ -84,7 +84,18 @@ function initHome(){const pg=$('pg-home');if(pg)pg.innerHTML=homeHTML()}
 function initStock(){
  const pg=$('pg-stock'),search=$('stockSearch');if(!pg||!search)return;
  const h=document.createElement('div');h.className='atk-page-title';h.innerHTML='<h2>ストック</h2><button type="button" data-atk-add aria-label="ストックを追加">＋ ストック追加</button>';pg.prepend(h);
- search.placeholder='ブランド名・商品名で検索';
+ // 第78回 (Muse R77 P3): at large text the full placeholder ran past the box. Its words stay the box's name for screen
+ // readers; the placeholder shortens only while the full one does not fit (the letters are never made smaller).
+ const FULL='ブランド名・商品名で検索',SHORT='商品名で検索';
+ search.setAttribute('aria-label',FULL);
+ const fit=()=>{
+  search.placeholder=FULL;
+  try{const s=getComputedStyle(search),c=document.createElement('canvas').getContext('2d');c.font=s.fontWeight+' '+s.fontSize+' '+s.fontFamily;
+   const inner=search.clientWidth-parseFloat(s.paddingLeft||0)-parseFloat(s.paddingRight||0);
+   if(inner>0&&c.measureText(FULL).width>inner)search.placeholder=SHORT}catch(_){}
+ };
+ fit();
+ try{new ResizeObserver(fit).observe(search)}catch(_){addEventListener('resize',fit)}
  const hint=document.createElement('div');hint.className='atk-stock-hint';hint.textContent='商品をタップして詳細を確認。－／＋で在庫を増減できます。';
  $('catChips')?.insertAdjacentElement('afterend',hint);
 }

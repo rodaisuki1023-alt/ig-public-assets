@@ -268,6 +268,16 @@ body #pg-stock.atk-stock-row-mode .atk-stock-hint{display:none!important}
 body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-split{display:flex!important;align-items:flex-end;-webkit-line-clamp:unset!important;overflow:visible!important}
 body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-split .atk-nm-head{flex:0 1 auto;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-split .atk-nm-tail{flex:none;white-space:nowrap;margin-left:.25em}
+/* 第78回 (Muse B2): a cut name that shares its first words with another product: the shared words on one line, and the
+   words that tell the two apart (size, count, 増量…) after them, in the same font size. The name keeps the two lines it
+   had: the shared words on the first line and the differing ones on the second (1行表示 and 写真3列). The whole name is
+   in the detail sheet (tap) and is what screen readers read. At large text everything is written whole. */
+body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-split.atk-nm-distinct{display:block!important;-webkit-line-clamp:unset!important;overflow:visible!important}
+body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-distinct .atk-nm-head{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-distinct .atk-nm-tail{display:block;margin-left:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:800}
+body.atk-v17 #stockList .bf-stock-card .name.atk-nm-split.atk-nm-distinct{display:block!important;-webkit-line-clamp:unset!important;overflow:visible!important}
+body.atk-v17 #stockList .bf-stock-card .name.atk-nm-distinct .atk-nm-head{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.atk-v17 #stockList .bf-stock-card .name.atk-nm-distinct .atk-nm-tail{display:block;margin-left:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:800}
 /* 370–392px (e.g. iPhone SE 375): a little narrower chip and count so the name keeps sizes such as M / L readable. */
 @media (min-width:370px) and (max-width:392px){
  body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .atk-lv-chip{font-size:11px!important;padding:0 5px!important;letter-spacing:-.02em}
@@ -297,6 +307,10 @@ html.atk-large-text body #pg-stock.atk-stock-list-mode #stockList [data-stock-id
 html.atk-large-text body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name,
 html.atk-large-text body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-split .atk-nm-head{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;display:block!important;-webkit-line-clamp:unset!important;height:auto!important}
 html.atk-large-text body.atk-v17 #stockList .bf-stock-card .name{display:block!important;-webkit-line-clamp:unset!important;overflow:visible!important}
+html.atk-large-text body.atk-v17 #stockList .bf-stock-card .name.atk-nm-split.atk-nm-distinct{display:block!important;-webkit-line-clamp:unset!important;overflow:visible!important}
+html.atk-large-text body #pg-stock.atk-stock-row-mode.atk-stock-list-mode #stockList .name.atk-nm-distinct .atk-nm-tail,
+html.atk-large-text body.atk-v17 #stockList .bf-stock-card .name.atk-nm-distinct .atk-nm-head,
+html.atk-large-text body.atk-v17 #stockList .bf-stock-card .name.atk-nm-distinct .atk-nm-tail{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;display:block!important;-webkit-line-clamp:unset!important;height:auto!important}
 .atk-text-probe{position:absolute;left:-9999px;top:0;font-size:16px;line-height:1;pointer-events:none}
 @supports (font:-apple-system-body){.atk-text-probe{font:-apple-system-body}}
 /* 第61回 (Muse C-3): unregistered consumables in the packing check, with their own add buttons. */

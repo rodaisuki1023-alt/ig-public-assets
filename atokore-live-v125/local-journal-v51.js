@@ -33,6 +33,8 @@
 'use strict';
 const KEY='atokoreTrialV4',DB=KEY+':journal-v51',WAL_PREFIX=KEY+':wal:',OLD_TAB=KEY+'OldTabWrite',SUM=KEY+':jsum',SEED=KEY+':journal-seed-v51',MARK='_jrev';
 const LEGACY_HISTORY='atokoreHistoryV1',HISTORY_RECORD='history-v68';
+// 第78回 (Work R77 High): the protocol of the undo copy and of the log entries this version writes. See wholeTx.
+const UNDO_V=78,LEGACY_UNDO=KEY+'BeforeRestore';
 const COLS=['items','buys','routines'],COUNTERS=['qty','usage'],LOG_KEEP=500;
 const idb=(()=>{try{return root.indexedDB||null}catch(_){return null}})();
 const ls=()=>{try{return root.localStorage||null}catch(_){return null}};
@@ -108,11 +110,24 @@ function parseLegacyHistory(raw){
  if(!Array.isArray(entries))throw Error('invalid history');
  return entries.slice(0,200);
 }
+// 第78回: `bind` says since which committed revision the history entries have not changed ({rev, seq}; valid only
+// while seq is still the record's seq: an older version that changes the history bumps seq without knowing bind).
+// It is what proves, for an older version's undo copy, which history belonged to the state the copy holds.
+function bindHistory(prev,next,rev,changed){
+ const ok=!!prev&&isBound(prev);
+ return {...next,bind:{rev:changed||!ok?rev:prev.bind.rev,seq:next.seq}};
+}
+function isBound(r){return !!r&&!!r.bind&&r.bind.seq===r.seq&&Number.isSafeInteger(r.bind.rev)}
 async function initHistory(){
  const result=await metaTx('readwrite',(st,done,abort)=>{
-  const old=st.get(HISTORY_RECORD),post=st.get('post');
-  post.onsuccess=()=>{
-   if(old.result){done(old.result);return}
+  const old=st.get(HISTORY_RECORD),post=st.get('post'),main=st.get('main');
+  main.onsuccess=()=>{
+   const rev=main.result?main.result.rev:0;
+   if(old.result){
+    // A record of an older version (or one it changed): from now on its entries are known to be unchanged.
+    if(isBound(old.result)){done(old.result);return}
+    const stamped=bindHistory(null,old.result,rev,true);st.put(stamped,HISTORY_RECORD);done(stamped);return;
+   }
    try{
     const store=ls(),raw=store.getItem(LEGACY_HISTORY),legacy=post.result;
     const gen=store.getItem(LEGACY_HISTORY+':gen');
@@ -120,8 +135,8 @@ async function initHistory(){
     // for recovery, and never replay that intent over the visible history.
     const ambiguous=legacy&&Object.hasOwn(legacy,'history')&&
      !(gen!==null&&/^\d+$/.test(gen)&&Number(gen)>=legacy.rev);
-    const record={seq:1,entries:parseLegacyHistory(raw),legacyRaw:raw,
-     ...(ambiguous?{legacyPending:{opId:legacy.opId,rev:legacy.rev,history:legacy.history}}:{})};
+    const record=bindHistory(null,{seq:1,entries:parseLegacyHistory(raw),legacyRaw:raw,createdRev:rev,
+     ...(ambiguous?{legacyPending:{opId:legacy.opId,rev:legacy.rev,history:legacy.history}}:{})},rev,true);
     st.put(record,HISTORY_RECORD);
     done(record);
    }catch(e){abort(e)}
@@ -133,8 +148,8 @@ async function preserveLegacyHistory(post){
  if(!Object.hasOwn(post,'history'))return;
  if(!historyView)throw Error('history migration unavailable');
  const update=await metaTx('readwrite',(st,done,abort)=>{
-  const h=st.get(HISTORY_RECORD),p=st.get('post');
-  p.onsuccess=()=>{
+  const h=st.get(HISTORY_RECORD),p=st.get('post'),m=st.get('main');
+  m.onsuccess=()=>{
    const current=h.result;
    if(!current){abort(Error('history migration unavailable'));return}
    if(p.result?.opId!==post.opId||current.legacyPending?.opId===post.opId||current.latestLegacyPost?.opId===post.opId){
@@ -143,8 +158,8 @@ async function preserveLegacyHistory(post){
    const gen=ls()?.getItem(LEGACY_HISTORY+':gen');
    if(gen&&/^\d+$/.test(gen)&&Number(gen)>=post.rev){done(current);return}
    const record={opId:post.opId,rev:post.rev,history:post.history};
-   const next={...current,seq:current.seq+1,
-    ...(current.legacyPending?{latestLegacyPost:record}:{legacyPending:record})};
+   const next=bindHistory(current,{...current,seq:current.seq+1,
+    ...(current.legacyPending?{latestLegacyPost:record}:{legacyPending:record})},m.result?m.result.rev:0,false);
    st.put(next,HISTORY_RECORD);done(next);
   };
  });
@@ -170,14 +185,14 @@ async function changeHistory(entry){
   await ready;
   if(!historyView||!db)throw Error('history unavailable');
   const result=await metaTx('readwrite',(st,done,abort)=>{
-   const h=st.get(HISTORY_RECORD),p=st.get('post');
-   p.onsuccess=()=>{
+   const h=st.get(HISTORY_RECORD),p=st.get('post'),m=st.get('main');
+   m.onsuccess=()=>{
     const current=h.result;
     if(!current){abort(Error('history unavailable'));return}
     const post=p.result;
-    const next={...current,seq:current.seq+1,
+    const next=bindHistory(current,{...current,seq:current.seq+1,
      entries:entry?[entry,...current.entries].slice(0,200):[],
-     ...(entry||!post?{}:{clearedDuring:post.opId})};
+     ...(entry||!post?{}:{clearedDuring:post.opId})},m.result?m.result.rev:0,true);
     st.put(next,HISTORY_RECORD);done(next);
    };
   });
@@ -266,7 +281,8 @@ function commit(ops,{init=null}={}){
      const rev=cur.rev+(todo.length||!g.result?1:0);
      st.put({rev,data},'main');
      for(const o of todo)ap.put(rev,o.id);
-     if(todo.length)lg.put({rev,ops:todo.filter(o=>o.t!=='replace')},rev);
+     // 第78回: `by` marks a commit of this version; a whole replacement by an older version is then recognisable.
+     if(todo.length)lg.put({rev,ops:todo.filter(o=>o.t!=='replace'),by:UNDO_V,...(todo.some(o=>o.t==='replace')?{replace:true}:{})},rev);
      if(rev>LOG_KEEP)lg.delete(IDBKeyRange.upperBound(rev-LOG_KEEP));
      result={rev,data};
     };
@@ -364,48 +380,125 @@ async function refreshFromOther(){
 // write-back. The display cache in localStorage is written only after `oncomplete` and is never authoritative
 // (init rewrites it from the committed state). History is committed in this same transaction.
 // Photos are staged separately and their activation is retried from the post record.
-function wholeTx(kind,{opId,data,ifRev,undoId,undo,post,history,historyProtocol}){
+// ---- 第78回 (Work R77 High): which undo copy may be used, decided from the stores, never assumed -----------------
+// Older versions share the undo slot ('undo'): their restore writes their own copy there and their undo consumes
+// whatever copy is there. A copy of an older version holds no authoritative history (only the old localStorage
+// history, which this version does not use), so using it as if it were this version's copy emptied the history.
+// Now:
+//  - this version's copy keeps the state under `state78` (no `data`): older versions do not see it as undoable,
+//    so they can neither show it nor consume it. It names its protocol, its restore (opId, fromRev, toRev), the
+//    history it belongs to (historyV68) and the older localStorage copy present when it was made (lsUndo);
+//  - before an undo, in the screen AND again inside the commit transaction, judgeUndo proves that the copy is the
+//    copy of the restore committed at toRev (applied + log), that nothing replaced the whole state after it (no
+//    whole-state or older-version replace commit in the log, no older localStorage copy written meanwhile), and
+//    which history belongs to it:
+//      own / 176a938 copy: the history captured with it;
+//      older IndexedDB copy: the current history when the history record has provably not changed since the
+//        copy's restore (bind), or the history the copy captured when the record was created after that restore;
+//      older localStorage copy: the history stays as it is (that protocol never changed the history on undo);
+//    anything else is refused with nothing changed: the data, the history, the photos and the copy stay.
+const isRev=v=>Number.isSafeInteger(v)&&v>=0;
+function copyKind(c){
+ if(!c||typeof c!=='object')return null;
+ const op=typeof c.opId==='string'&&!!c.opId,span=isRev(c.fromRev)&&c.toRev===c.fromRev+1;
+ if(c.protocol===UNDO_V)return c.legacy?(valid(c.state78)&&isRev(c.importRev)?'legacy-ls':'unknown')
+  :(valid(c.state78)&&op&&span&&Array.isArray(c.historyV68)?'v78':'unknown');
+ if(c.legacy||c.opId==='legacy')return valid(c.data)?'legacy-ls-unstamped':'unknown';
+ if(Array.isArray(c.historyV68))return valid(c.data)&&op&&span?'v68':'unknown';
+ return valid(c.data)&&op&&span?'legacy-idb':'unknown';
+}
+const copyData=c=>!c?null:c.protocol===UNDO_V?c.state78:c.data;
+const lsUndoRaw=()=>{try{return ls()?.getItem(LEGACY_UNDO)??null}catch(_){return undefined}};
+const lsMark=raw=>raw===null?null:digest(raw);
+function judgeUndo({cur,prior,record,appliedRev,logs,lsRaw}){
+ const kind=copyKind(prior),no=code=>({ok:false,code,kind});
+ if(!prior)return no('no-undo');
+ if(kind==='unknown'||kind==='legacy-ls-unstamped')return no('undo-unverified');
+ if(!record)return no('history-version');
+ if(lsRaw===undefined)return no('undo-unverified');
+ const since=kind==='legacy-ls'?prior.importRev:prior.toRev;
+ if(!cur||since>cur.rev)return no('undo-unverified');
+ if(kind!=='legacy-ls'){
+  if(appliedRev!==prior.toRev)return no('undo-unverified');
+  const own=logs.find(e=>e&&e.rev===prior.toRev);
+  if(!own||own.whole!=='restore'||own.op!==prior.opId)return no('undo-unverified');
+ }
+ const later=logs.filter(e=>e&&e.rev>since);
+ if(later.length!==cur.rev-since)return no('undo-unverified');      // a gap (log pruned): not provable
+ for(const e of later)if(e.whole||(e.by!==UNDO_V&&Array.isArray(e.ops)&&!e.ops.length))return no('undo-superseded');
+ if(kind==='v78'?lsMark(lsRaw)!==(prior.lsUndo??null):lsRaw!==null)return no('undo-conflict');
+ let basis,history=null;
+ if(kind==='v78'||kind==='v68'){basis='snapshot';history=prior.historyV68.slice(0,200)}
+ else if(kind==='legacy-ls')basis='keep';
+ else if(isBound(record)&&record.bind.rev<=prior.fromRev)basis='keep';
+ else if(isRev(record.createdRev)&&record.createdRev>=prior.toRev&&prior.historyCaptured){
+  try{history=parseLegacyHistory(prior.history??null);basis='captured'}catch(_){return no('undo-unverified')}
+ }
+ else return no('history-unproven');
+ return {ok:true,kind,basis,history,historySeq:record.seq,opId:prior.opId,at:prior.at??null,fromRev:prior.fromRev??null,toRev:prior.toRev??null,
+  historyCount:basis==='keep'?record.entries.length:history.length};
+}
+// Reads what judgeUndo needs inside the given transaction (state/applied/log), then calls back with the verdict.
+function readUndo(st,ap,lg,then){
+ const gm=st.get('main'),gu=st.get('undo'),gh=st.get(HISTORY_RECORD);
+ gh.onsuccess=()=>{
+  const cur=gm.result,prior=gu.result,record=gh.result;
+  const lsRaw=lsUndoRaw();
+  const base={cur,prior,record,lsRaw,appliedRev:undefined,logs:[]};
+  const since=prior?(prior.protocol===UNDO_V&&prior.legacy?prior.importRev:prior.toRev):null;
+  if(!cur||!prior||!isRev(since)||since>cur.rev){then(base,judgeUndo(base));return}
+  const ga=typeof prior.opId==='string'?ap.get(prior.opId):null;
+  const gl=lg.getAll(IDBKeyRange.bound(since,cur.rev));
+  gl.onsuccess=()=>{
+   const io={...base,appliedRev:ga?ga.result:undefined,logs:gl.result||[]};
+   then(io,judgeUndo(io));
+  };
+ };
+}
+function wholeTx(kind,{opId,data,ifRev,undoId,undo,post,history,historyProtocol,expect,ifHistorySeq}){
  return new Promise((resolve,reject)=>{
   let tx;try{tx=db.transaction(['state','applied','log'],'readwrite')}catch(e){reject(e);return}
   const st=tx.objectStore('state'),ap=tx.objectStore('applied'),lg=tx.objectStore('log');
   let result=null,refusal=null;
   const refuse=code=>{refusal=code;try{tx.abort()}catch(_){}};
-  const gm=st.get('main'),gu=st.get('undo'),gp=st.get('post'),gr=st.get(REVOKED+opId),ga=ap.get(opId),gh=st.get(HISTORY_RECORD);
-  // All reads were queued before this last request.
-  gh.onsuccess=()=>{
-   const cur=gm.result,prior=gu.result,unfinished=gp.result;
+  const gp=st.get('post'),gr=st.get(REVOKED+opId),ga=ap.get(opId);
+  readUndo(st,ap,lg,({cur,prior,record:priorHistory,lsRaw},verdict)=>{
+   const unfinished=gp.result;
    if(ga.result!==undefined){result={already:true,rev:cur?cur.rev:null,data:cur?cur.data:null};return}
    // 第63回 (H62-1): an operation whose staged photos were released by a clean-up can never commit afterwards.
    if(gr.result!==undefined)return refuse('revoked');
    if(!cur||!valid(cur.data))return refuse('no-state');
    if(unfinished)return refuse('post-pending');
    if(cur.rev!==ifRev)return refuse('conflict');
-   if(kind==='undo'&&(!prior||prior.opId!==undoId||!valid(prior.data)))return refuse('no-undo');
-   const priorHistory=gh.result;
    if(historyProtocol!==68||!priorHistory)return refuse('history-version');
    let replacement=history;
    if(kind==='undo'){
-    if(Array.isArray(prior.historyV68))replacement=prior.historyV68;
-    else if(prior.historyCaptured){
-     try{replacement=parseLegacyHistory(prior.history??null)}catch(e){return refuse('history-version')}
-    }
+    if(!prior||prior.opId!==undoId)return refuse('no-undo');
+    if(!verdict.ok)return refuse(verdict.code);
+    // What the person confirmed must still be what would be done (copy, history basis, history state).
+    if(!expect||expect.basis!==verdict.basis||ifHistorySeq!==priorHistory.seq)return refuse('conflict');
+    replacement=verdict.basis==='keep'?undefined:verdict.history;
    }
+   const rev=cur.rev+1,next=kind==='restore'?strip(clone(data)):clone(copyData(prior));
    const nextHistory=Array.isArray(replacement)
-    ?{...priorHistory,seq:priorHistory.seq+1,entries:replacement.slice(0,200),clearedDuring:null}
+    ?bindHistory(priorHistory,{...priorHistory,seq:priorHistory.seq+1,entries:replacement.slice(0,200),clearedDuring:null},rev,true)
     :priorHistory;
    if(nextHistory!==priorHistory)st.put(nextHistory,HISTORY_RECORD);
-   const rev=cur.rev+1,next=kind==='restore'?strip(clone(data)):clone(prior.data);
    st.put({rev,data:next},'main');
    ap.put(rev,opId);
-   lg.put({rev,ops:[],whole:kind,op:opId},rev);
+   lg.put({rev,ops:[],whole:kind,op:opId,by:UNDO_V},rev);
    if(rev>LOG_KEEP)lg.delete(IDBKeyRange.upperBound(rev-LOG_KEEP));
-   if(kind==='restore')st.put({...undo,historyV68:priorHistory.entries,opId,fromRev:cur.rev,toRev:rev,data:clone(cur.data)},'undo');
+   if(kind==='restore'){
+    const copy={at:undo?.at??Date.now(),photos:undo?.photos??'set-aside',protocol:UNDO_V,opId,fromRev:cur.rev,toRev:rev,
+     state78:clone(cur.data),historyV68:priorHistory.entries,historySeq:nextHistory.seq,lsUndo:lsMark(lsRaw??null)};
+    st.put(copy,'undo');
+   }
    else st.delete('undo');                         // one-shot: an undo can never be applied twice
    const p=kind==='restore'?{...post,kind,opId,rev,at:Date.now()}
     :{kind,opId,rev,at:Date.now(),undoOf:prior.opId,photos:prior.photos==='none'?'none':'undo'};
    st.put(p,'post');
    result={rev,data:next,post:p,history:nextHistory};
-  };
+  });
   tx.oncomplete=()=>resolve(result);
   tx.onabort=tx.onerror=()=>{const e=Error(refusal||'idb whole-state commit');e.code=refusal||'abort';e.cause=tx.error||null;reject(e)};
  });
@@ -441,10 +534,36 @@ function metaTx(mode,work){
   tx.oncomplete=()=>resolve(out);tx.onabort=tx.onerror=()=>reject(reason||tx.error||Error('idb meta'));
  });
 }
-/** The undo copy and the unfinished post-commit work, as committed. */
+/** The undo copy and the unfinished post-commit work, as committed. `undo.data` is the state the copy holds,
+ * whichever version wrote it (this version keeps it under state78, see wholeTx). */
 async function readWholeMeta(){
  if(active&&!initialized)await ready;
- return metaTx('readonly',(st,done)=>{const u=st.get('undo'),p=st.get('post'),m=st.get('main');m.onsuccess=()=>done({undo:u.result||null,post:p.result||null,rev:m.result?m.result.rev:null})});
+ return metaTx('readonly',(st,done)=>{const u=st.get('undo'),p=st.get('post'),m=st.get('main');m.onsuccess=()=>{
+  const c=u.result||null;
+  done({undo:c?{...clone(c),data:clone(copyData(c))}:null,post:p.result||null,rev:m.result?m.result.rev:null});
+ }});
+}
+/** 第78回: whether the undo copy may be used now, and with which history (the same judgement as the commit). */
+async function undoCheck(){
+ if(active&&!initialized)await ready;
+ if(!db)throw Object.assign(Error('journal not open'),{code:'inactive'});
+ return new Promise((resolve,reject)=>{
+  let tx;try{tx=db.transaction(['state','applied','log'],'readonly')}catch(e){reject(e);return}
+  let out=null;
+  readUndo(tx.objectStore('state'),tx.objectStore('applied'),tx.objectStore('log'),({prior},v)=>{
+   out={...v,history:undefined,data:prior?clone(copyData(prior)):null};
+  });
+  tx.oncomplete=()=>resolve(out);tx.onabort=tx.onerror=()=>reject(tx.error||Error('idb undo check'));
+ });
+}
+/** 第78回: everything needed to recover by hand, read in one transaction (no file of it is ever restorable). */
+async function recoveryDump(){
+ if(!db)return null;
+ return metaTx('readonly',(st,done)=>{
+  const m=st.get('main'),u=st.get('undo'),p=st.get('post'),h=st.get(HISTORY_RECORD);
+  h.onsuccess=()=>done({rev:m.result?m.result.rev:null,state:m.result?clone(m.result.data):null,undoCopy:clone(u.result||null),
+   post:clone(p.result||null),history:clone(h.result||null)});
+ });
 }
 /** The post-commit work of `opId` is done: removed only while it is still that record. */
 async function finishPost(opId){
@@ -486,8 +605,21 @@ function settleStage(opId,{revoke=false}={}){
   tx.oncomplete=()=>resolve(out);tx.onabort=tx.onerror=()=>reject(tx.error||Error('idb settle'));
  });
 }
-/** One-time import of an older version's undo copy (localStorage) when no undo copy is committed yet. */
-function importUndo(record){return metaTx('readwrite',(st,done)=>{const g=st.get('undo'),p=st.get('post');p.onsuccess=()=>{if(g.result||p.result||!valid(record?.data)){done(false);return}st.put(clone(record),'undo');done(true)}})}
+/** One-time import of an older version's undo copy (localStorage) when no undo copy is committed yet.
+ * 第78回: kept under state78 with the revision it was imported at (older versions can no longer consume it), so
+ * judgeUndo can check that nothing replaced the whole state since. */
+function importUndo(record){return metaTx('readwrite',(st,done)=>{const g=st.get('undo'),p=st.get('post'),m=st.get('main');m.onsuccess=()=>{
+ if(g.result||p.result||!valid(record?.data)||!m.result){done(false);return}
+ st.put({opId:'legacy',at:record.at??null,photos:record.photos??'legacy',legacy:true,protocol:UNDO_V,importRev:m.result.rev,state78:clone(record.data)},'undo');done(true);
+}})}
+// 第78回: a copy imported by 176a938 or older is stamped once at the start. Sound because every whole-state restore of
+// any version replaces the undo slot and every undo empties it: while the copy is still there, no whole-state
+// operation of those versions happened since it was imported; a newer localStorage copy is caught by judgeUndo.
+function stampLegacyUndo(){return metaTx('readwrite',(st,done)=>{const g=st.get('undo'),p=st.get('post'),m=st.get('main');m.onsuccess=()=>{
+ const c=g.result;
+ if(!c||p.result||!m.result||copyKind(c)!=='legacy-ls-unstamped'){done(false);return}
+ st.put({opId:'legacy',at:c.at??null,photos:c.photos??'legacy',legacy:true,protocol:UNDO_V,importRev:m.result.rev,state78:clone(c.data)},'undo');done(true);
+}})}
 
 // ---- public: used by data-safety save() and the family sync ------------------------------------------
 /** A save of this tab: record the change as operations (durable now), commit soon. false = not saved. */
@@ -588,6 +720,7 @@ async function init(){
   if(needsRedraw)setTimeout(()=>{try{root.render?.()}catch(_){}} ,0);
   // A failure to migrate history must not disable normal stock or delete the old copy.
   try{await initHistory()}catch(e){historyFailed=true;publishHistory();root.console?.error?.('あとこれ: 操作履歴を移行できません',e)}
+  try{await stampLegacyUndo()}catch(e){root.console?.error?.('あとこれ: 以前の控えの確認',e)}
   channel&&(channel.onmessage=e=>{
    if(e.data?.tab===TAB)return;
    void refreshHistory();
@@ -661,7 +794,7 @@ root.AtokoreJournal=Object.freeze({
  committedData:()=>committed?clone(committed.data):null,
  readStored:async()=>{if(!db)return null;const c=await readCommitted();return c?clone(c.data):null},
  pendingCount:()=>pending.length,
- restoreWhole,undoWhole,wholeRev,readWholeMeta,finishPost,importUndo,settleStage,
+ restoreWhole,undoWhole,wholeRev,readWholeMeta,undoCheck,recoveryDump,finishPost,importUndo,settleStage,
  history:()=>clone(historyView?.entries)||[], readHistory, changeHistory, historyStatus, preserveLegacyHistory,
  historyRecovery:()=>clone(historyView),
  onHistory:f=>{historyListeners.add(f);return()=>historyListeners.delete(f)},

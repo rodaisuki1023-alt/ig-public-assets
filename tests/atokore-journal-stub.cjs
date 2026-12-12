@@ -41,6 +41,15 @@ function journalStub(w, initial, { undo = null, fail = null } = {}) {
     restoreWhole: async req => { calls.restore++; return whole('restore', req); },
     undoWhole: async req => { calls.undo++; return whole('undo', req); },
     readWholeMeta: async () => ({ undo: db.undo ? clone(db.undo) : null, post: db.post ? clone(db.post) : null, rev: db.rev }),
+    // 第78回: the real journal judges the copy before the confirmation (undoCheck) and again in the commit. The stub's
+    // copies are its own (history captured) or an imported older copy (history kept); the IndexedDB judgement itself
+    // is checked in the browser (tests/e2e-v19/r78-legacy-undo.spec.cjs).
+    undoCheck: async () => {
+      if (!db.undo) return { ok: false, code: 'no-undo' };
+      const basis = Array.isArray(db.undo.historyV68) ? 'snapshot' : 'keep';
+      return { ok: true, kind: basis === 'snapshot' ? 'v78' : 'legacy-ls', basis, opId: db.undo.opId, at: db.undo.at ?? null, data: clone(db.undo.data),
+        historySeq: 1, historyCount: basis === 'snapshot' ? db.undo.historyV68.length : db.history.length };
+    },
     // 第63回: the journal's answer whether an operation's staged photos may be removed (the real settleStage).
     settleStage: async (opId, { revoke = false } = {}) => {
       if (db.applied.has(opId)) return db.post && db.post.opId === opId ? 'keep' : 'finished';
