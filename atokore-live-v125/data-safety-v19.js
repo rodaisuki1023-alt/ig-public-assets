@@ -201,6 +201,7 @@ const UNDO_UNPROVEN={
  'undo-superseded':'この控えを作った復元のあとに、家族共有の同期や古い版の画面などで全体の置き換えが行われたため、',
  'undo-older-write':'この控えを作った復元のあとに、古い版の画面で保存された変更があり、全体の置き換えかどうかを確かめられないため、',
  'undo-app-mixed':'アプリの更新の途中で、画面の部品の版がそろっていないため（再読み込みすると直ります）、',
+ 'undo-app-unknown':'アプリの更新の途中で、画面の部品の版がそろっていないため、復元前の控えがあるかどうかを確かめられません（再読み込みすると直ります）。そのため、',
  'undo-conflict':'古い版の画面で別の「復元前の控え」が作られ、どちらに戻すべきか決められないため、',
  'history-unproven':'この控えに対応する操作履歴を確認できないため、'};
 const UNDO_RECOVERY_HINT='今のデータ・操作履歴・写真もそのままです。必要なときは「データのバックアップ」の「復旧調査用データを保存」で、今のデータと控えをこの端末に保存できます。';
@@ -501,11 +502,22 @@ async function applyRestore(parsed,ifRev,{acceptIncompletePhotos=false}={}){
 // ignores ?v=). The rule that proves an undo copy lives in the journal; an older journal (without this round's rule)
 // cannot prove what this round refuses, so no undo is offered or run until both parts are of this round.
 const UNDO_RULE=79;
+// 第82回 (Work L81-2): an older journal may not have undoCheck at all (176a938). Then whether a copy exists is read
+// from what that journal does have (its whole-state record, or the older localStorage copy): a copy that exists is
+// refused with the reason and the recovery file; no copy stays silent; a copy that cannot be looked for is said so.
 async function checkUndo(){
- const j=J();if(!j?.undoCheck)return null;
- const check=await j.undoCheck();
- if(j.undoRule!==UNDO_RULE&&check&&check.code!=='no-undo')return {ok:false,code:'undo-app-mixed'};
- return check;
+ const j=J();if(!j)return null;
+ if(j.undoCheck){
+  const check=await j.undoCheck();
+  if(j.undoRule!==UNDO_RULE&&check&&check.code!=='no-undo')return {ok:false,code:'undo-app-mixed'};
+  return check;
+ }
+ if(j.undoRule===UNDO_RULE)return null;
+ let ls;try{ls=storage()?.getItem(BEFORE_RESTORE)??null}catch(_){ls=undefined}
+ if(ls)return {ok:false,code:'undo-app-mixed'};
+ if(typeof j.readWholeMeta!=='function')return ls===undefined?{ok:false,code:'undo-app-unknown'}:null;
+ try{const meta=await j.readWholeMeta();return meta?.undo?{ok:false,code:'undo-app-mixed'}:ls===undefined?{ok:false,code:'undo-app-unknown'}:null}
+ catch(_){return {ok:false,code:'undo-app-unknown'}}
 }
 async function undoRestore(event){
  if(!restoreAllowed())return;
@@ -598,34 +610,66 @@ function recoverySnapshot(store,journal,extra){
 const RECOVERY_READ_LIMIT_MS=4000;
 const RECOVERY_DONE='復旧調査用ファイルを作成しました。「ファイル」で保存を確認してください。';
 const RECOVERY_FAILED='復旧調査用データを保存できませんでした。元のデータは変更していません。';
-let recoverySheet=0;
+let recoverySheet=0,recoveryOpen=null;
 function recoveryReader(alive){
- const r={state:'reading',dump:null,readAt:null,reason:null,seq:0,buttons:[]};
- const busy=()=>{for(const b of r.buttons)if(r.state==='reading')b.setAttribute('aria-busy','true');else b.removeAttribute('aria-busy')};
+ const r={state:'reading',dump:null,readAt:null,reason:null,seq:0,save:0,buttons:[],closed:false};
+ const timers=new Set(),offs=[];
+ const later=(fn,ms)=>{const id=setTimeout(()=>{timers.delete(id);fn()},ms);timers.add(id);return id};
+ const stop=id=>{clearTimeout(id);timers.delete(id)};
+ const busy=()=>{for(const b of r.buttons)if(r.state==='reading'&&!r.closed)b.setAttribute('aria-busy','true');else b.removeAttribute('aria-busy')};
+ // 第82回 (Work L81-1): everything the sheet started is released the moment it is closed (close button, Esc, the
+ // background, another sheet replacing it, reopening), not on the next change of the store. Idempotent; a read that
+ // settles later is ignored (r.seq/r.save move on).
+ r.close=()=>{
+  if(r.closed)return;r.closed=true;r.seq++;r.save++;
+  offs.splice(0).forEach(f=>{try{f()}catch(_){}});
+  for(const id of timers)clearTimeout(id);timers.clear();
+  try{r.observer?.disconnect()}catch(_){}r.observer=null;
+  busy();
+ };
+ r.watch=(...nodes)=>{
+  const MO=root.MutationObserver;if(!MO||r.closed)return;
+  r.observer=new MO(()=>{if(!alive())r.close()});
+  for(const n of nodes)if(n)r.observer.observe(n,{attributes:true,attributeFilter:['class'],childList:true});
+ };
  r.read=()=>{
+  if(r.closed)return Promise.resolve();
   const seq=++r.seq,j=J();
   if(typeof j?.recoveryDump!=='function'){r.state='missing';r.reason='no-journal';r.dump=null;busy();return Promise.resolve()}
   r.state='reading';busy();
-  const late=setTimeout(()=>{if(seq===r.seq&&r.state==='reading'){r.state='missing';r.reason='unfinished';r.dump=null;busy()}},RECOVERY_READ_LIMIT_MS);
+  const late=later(()=>{if(seq===r.seq&&r.state==='reading'){r.state='missing';r.reason='unfinished';r.dump=null;busy()}},RECOVERY_READ_LIMIT_MS);
   return Promise.resolve().then(()=>j.recoveryDump()).then(d=>{
-   if(seq!==r.seq)return;clearTimeout(late);
+   if(seq!==r.seq||r.closed)return;stop(late);
+   // A read that finishes after the limit is still the newest read (no other read started since): it is used.
    if(!d){r.state='missing';r.reason='not-open';r.dump=null}else{r.state='ready';r.dump=d;r.readAt=Date.now();r.reason=null}
    busy();
   },e=>{
-   if(seq!==r.seq)return;clearTimeout(late);
+   if(seq!==r.seq||r.closed)return;stop(late);
    r.state='missing';r.reason='read-failed';r.dump=null;busy();
    try{root.console?.error?.('あとこれ: 復旧調査用データの読み出し',e)}catch(_){}
   });
  };
- const offs=[];
- const changed=e=>{if(e?.leader)return;if(!alive()){offs.splice(0).forEach(f=>{try{f()}catch(_){}});return}void r.read()};
+ r.later=later;r.stop=stop;
+ const changed=e=>{if(e?.leader)return;if(!alive()){r.close();return}void r.read()};
  try{const j=J();if(j?.onChange)offs.push(j.onChange(changed));if(j?.onHistory)offs.push(j.onHistory(changed))}catch(_){}
  void r.read();
  return r;
 }
+const RECOVERY_CHECKING='作成したファイルが最新か確認しています…';
+const RECOVERY_RETRY='もう一度押して保存し直してください。元のデータは変更していません。';
+const RECOVERY_POST={
+ changed:'保存しているあいだに、ほかの画面などで内容が変わりました。いま作成したファイルは最新ではありません。'+RECOVERY_RETRY,
+ failed:'作成したファイルが最新か確認できませんでした（保存領域の読み出しに失敗しました）。'+RECOVERY_RETRY,
+ missing:'作成したファイルが最新か確認できませんでした（保存領域を読み出せませんでした）。'+RECOVERY_RETRY,
+ timeout:'作成したファイルが最新か、時間内に確認できませんでした。'+RECOVERY_RETRY,
+ superseded:'このあとに押した保存で、もう一度確認しています。'};
 // One tap on a 復旧調査用データを保存 button: writes the file within the tap, then says honestly what it holds.
+// 第82回 (Work M81-2): the check after the download also ends within RECOVERY_READ_LIMIT_MS. Only the newest tap's check
+// may change what is shown (an earlier tap's late answer, or one after the sheet closed, changes nothing), and only a
+// read equal to the file is reported as the latest; a timeout, a failed or missing read and a difference each say so.
 function saveRecovery(r,status){
  const j=J();
+ if(r.closed)return;
  // This tab already knows a newer committed revision than the copy read: read again, write nothing.
  if(r.state==='ready'&&Number.isSafeInteger(j?.committedRev?.())&&Number.isSafeInteger(r.dump?.rev)&&r.dump.rev<j.committedRev())void r.read();
  if(r.state==='reading'){status.textContent='最新の保存内容を読み込んでいます。少し待ってから、もう一度押してください。元のデータは変更していません。';return}
@@ -634,18 +678,28 @@ function saveRecovery(r,status){
   const extra=ready?{journalReadAt:new Date(r.readAt).toISOString()}:{journalMissing:{reason:r.reason||'unknown'}};
   download(JSON.stringify(recoverySnapshot(storage(),ready?r.dump:null,extra),null,1),'atokore-recovery-'+at.toISOString().slice(0,10).replace(/-/g,'')+'.json','application/json');
  }catch(e){status.textContent=RECOVERY_FAILED;return}
+ // The previous tap's check (another button's line) is handed over to this one.
+ const prior=r.checking;
+ if(prior&&prior!==status&&prior.isConnected&&prior.textContent===RECOVERY_CHECKING)prior.textContent=RECOVERY_POST.superseded;
+ const token=++r.save;r.checking=null;
  if(!ready){
-  status.textContent=RECOVERY_DONE+'ただし、この端末の保存領域（IndexedDB）を読み出せなかったため、確定済みの最新の内容は入っていません（画面側の保存記録だけです）。';
+  status.textContent=RECOVERY_DONE+'ただし、'+(r.reason==='no-journal'?'アプリの部品の版がそろっていないなどの理由で、この端末の保存領域（IndexedDB）を読み出す部品がないため':'この端末の保存領域（IndexedDB）を読み出せなかったため')+'、確定済みの最新の内容は入っていません（画面側の保存記録だけです）。';
   void r.read();return;
  }
- status.textContent='作成したファイルが最新か確認しています…';
+ status.textContent=RECOVERY_CHECKING;r.checking=status;
  const seq=r.seq;
+ const finish=(text,adopt)=>{
+  if(token!==r.save||r.closed)return;
+  r.stop(limit);r.save++;r.checking=null;
+  if(adopt&&seq===r.seq&&r.state!=='reading'){r.state='ready';r.dump=adopt;r.readAt=Date.now();r.reason=null}
+  if(status.isConnected)status.textContent=text;
+ };
+ const limit=r.later(()=>finish(RECOVERY_POST.timeout),RECOVERY_READ_LIMIT_MS);
  Promise.resolve().then(()=>j.recoveryDump()).then(d=>{
-  if(!status.isConnected)return;
-  if(d&&JSON.stringify(d)===used){status.textContent=RECOVERY_DONE+'（'+at.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})+' 時点の保存内容）';return}
-  if(d&&seq===r.seq){r.state='ready';r.dump=d;r.readAt=Date.now()}
-  status.textContent='保存しているあいだに、ほかの画面などで内容が変わりました。いま作成したファイルは最新ではありません。もう一度押して保存し直してください。元のデータは変更していません。';
- },()=>{if(status.isConnected)status.textContent='作成したファイルが最新か確認できませんでした。もう一度押して保存し直してください。元のデータは変更していません。'});
+  if(!d){finish(RECOVERY_POST.missing);return}
+  if(JSON.stringify(d)===used){finish(RECOVERY_DONE+'（'+at.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})+' 時点の保存内容）');return}
+  finish(RECOVERY_POST.changed,d);
+ },()=>finish(RECOVERY_POST.failed));
 }
 // 第59回 (UX P1): the backup / recovery sheet is a dialog. Focus moves into it when it opens (the title, so the reason
 // is read first), Tab stays inside, Esc closes it, and the focus goes back to the control that opened it.
@@ -654,7 +708,8 @@ function backupDialog(modal,title,opener,reason){
  if(!title.id)title.id='atkBackupTitle';
  title.setAttribute('tabindex','-1');
  modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-labelledby',title.id);
- if(reason?.id)modal.setAttribute('aria-describedby',reason.id);else modal.removeAttribute('aria-describedby');
+ const described=[].concat(reason||[]).filter(n=>n?.id).map(n=>n.id).join(' ');
+ if(described)modal.setAttribute('aria-describedby',described);else modal.removeAttribute('aria-describedby');
  if(!modal.__atkBackupDialog){
   const state={opener:opener||null};
   const keys=e=>{
@@ -694,7 +749,8 @@ function openBackup(from){
  // 第78回: read when the sheet opens, so the recovery file is written within the tap (no wait before the download).
  // 第79回: and read again on every change of the store while the sheet is open (recoveryReader).
  const sheetNo=++recoverySheet;
- const recoveryRead=recoveryReader(()=>sheetNo===recoverySheet&&!!modalEl?.classList.contains('on'));
+ recoveryOpen?.close();
+ const recoveryRead=recoveryReader(()=>sheetNo===recoverySheet&&!!modalEl?.classList.contains('on')&&!!close.isConnected);
  const exportBtn=el('button',{type:'button',class:'atk-backup-primary',text:'バックアップファイルを保存'});
  const file=el('input',{type:'file',accept:'application/json,.json',class:'atk-backup-file','aria-label':'バックアップファイルを選択'});
  const pick=el('button',{type:'button',class:'atk-backup-secondary',text:'バックアップから復元'});
@@ -764,7 +820,8 @@ function openBackup(from){
    if(text===null){status.textContent='この端末では元のデータを読み出せませんでした';return}
    download(text,'atokore-unreadable-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'.txt','text/plain');
   });
-  children.splice(3,0,el('p',{class:'atk-backup-status',id:'atkRecoveryReason',text:LOCK_MESSAGE}),raw);
+  // 第82回 (Muse R81 P3): its own id; with saving also stopped both reasons are shown and both describe the dialog.
+  children.splice(3,0,el('p',{class:'atk-backup-status',id:'atkLockReason',text:LOCK_MESSAGE}),raw);
  }
  if(recoveryRequired()||J()?.historyStatus?.().failed||J()?.historyStatus?.().legacyPending||J()?.historyStatus?.().oldWrite){
   const stopped=recoveryRequired()||J()?.historyStatus?.().failed;
@@ -807,12 +864,32 @@ function openBackup(from){
   const done=el('p',{class:'atk-backup-status atk-undo-recovery-status',role:'status'});
   recoveryRead.buttons.push(save);if(recoveryRead.state==='reading')save.setAttribute('aria-busy','true');
   save.addEventListener('click',()=>saveRecovery(recoveryRead,done));
-  undoSlot.replaceChildren(note,save,done);
+  // 第82回 (Muse R81 P3): the refusal has its own visible heading, is part of the dialog's name and description, and
+  // sits above the normal backup (it was at the very end, below the screen at 320px), so the reason and the next step
+  // are seen when the sheet opens. The sheet's focus stays where it was (on the title).
+  const head=el('h3',{class:'atk-undo-title',id:'atkUndoTitle',text:'「復元する前の状態に戻す」は使えません'});
+  const anchor=sheet.querySelector(':scope>.atk-backup-normal-title')||[...sheet.children].find(n=>n.classList.contains('atk-backup-note'));
+  if(anchor)sheet.insertBefore(undoSlot,anchor);
+  // 第82回 (L81-2): parts of two versions: reloading loads matching parts (then the copy is judged again).
+  if(/^undo-app-/.test(check.code)){
+   const reload=el('button',{type:'button',class:'atk-backup-secondary atk-undo-reload',text:'再読み込みする'});
+   reload.addEventListener('click',()=>{try{root.location.reload()}catch(_){}});
+   undoSlot.replaceChildren(head,note,reload,save,done);
+  }
+  else undoSlot.replaceChildren(head,note,save,done);
+  if(modalEl?.classList.contains('on')&&modalEl.contains(undoSlot)){
+   const by=modalEl.getAttribute('aria-labelledby')||'';
+   if(by==='atkBackupTitle')modalEl.setAttribute('aria-labelledby','atkBackupTitle atkUndoTitle');
+   const desc=(modalEl.getAttribute('aria-describedby')||'').split(' ').filter(Boolean);
+   if(!desc.includes('atkUndoUnproven'))modalEl.setAttribute('aria-describedby',[...desc,'atkUndoUnproven'].join(' '));
+  }
  }).catch(e=>root.console?.error?.('あとこれ: 復元前の控えの確認',e));
  sheet.replaceChildren(...children);
+ // 第82回: the reader is released as soon as this sheet is closed or replaced (see recoveryReader).
+ recoveryOpen=recoveryRead;recoveryRead.watch(modalEl,sheet);
  // The dialog is named after what it is for: the recovery title when saving is stopped, else the sheet title.
  const named=doc.getElementById('atkRecoveryTitle')||children[1];
- backupDialog(modalEl,named,opener,doc.getElementById('atkRecoveryReason'));
+ backupDialog(modalEl,named,opener,[doc.getElementById('atkRecoveryReason'),doc.getElementById('atkLockReason')]);
  if(journalInitializing()){
   exportBtn.disabled=true;
   pick.disabled=true;

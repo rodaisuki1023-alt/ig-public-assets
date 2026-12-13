@@ -320,3 +320,105 @@ test.describe('B2: names that start alike keep the words that tell them apart', 
     for (const x of r) { expect(x.d).toBe(false); }
   });
 });
+
+// 第82回 (Muse R81 P2): in 写真3列 two packs of one series (64枚 ×2パック 増量品 / 58枚 ×2パック) looked the same, and the
+// detail sheet had no count. What tells them apart is taken from the name only (count, pack, 増量, unit, ケース): each of
+// those words must be painted whole on the card at every width and at 200 % text, in the card's own font size, and the
+// detail sheet shows the registered name in full. Nothing in the stored data changes.
+test.describe('R82 P2: 写真3列 and the detail sheet show the words of the name that tell similar products apart', () => {
+  const zlib = require('node:zlib');
+  const NAMES = ['パンパース さらさらケア テープ Mサイズ 64枚 ×2パック 増量品', 'パンパース さらさらケア テープ Mサイズ 58枚 ×2パック',
+    'メリーズ さらさらエアスルー パンツ L 44枚', 'メリーズ さらさらエアスルー パンツ L 44枚×3', '明治 ほほえみ 800g', '明治 ほほえみ 400g',
+    'おしりふき 80枚×3個', 'おしりふき 80枚×12個 ケース', 'パンパース 肌へのいちばん テープ 新生児 小さめ 66枚 ×4パック ケース販売品',
+    'パンパース 肌へのいちばん テープ 新生児 小さめ 60枚 ×4パック ケース販売品', 'グーン まっさらさら通気 パンツ ビッグより大きい 26枚 夜用 限定デザイン'];
+  // Words of each name that tell it from the products that start like it (from the name only); every one of them must be
+  // visible on its card (or on the line under the name).
+  const WORDS = [['64枚', '×2パック', '増量品', 'M'], ['58枚', '×2パック', 'M'], ['44枚', 'L'], ['44枚×3', 'L'], ['800g'], ['400g'],
+    ['80枚×3個'], ['80枚×12個', 'ケース'], ['66枚', '×4パック', 'ケース販売品'], ['60枚', '×4パック', 'ケース販売品'],
+    // A long name no other product starts like keeps the card's two lines (its first words tell it apart); the rest of
+    // it is in the title and the detail sheet.
+    ['まっさらさら通気']];
+  const p2State = () => { const s = baseState(); s.items = NAMES.map((name, i) => ({ id: 300 + i, name, cat: 'ベビー', qty: 2, unit: '袋', place: '収納', expType: '期限なし', exp: '', usage: 1 })); return s; };
+  function png() {
+    const crc32 = d => { let c = 0xffffffff; for (const b of d) { c ^= b; for (let i = 0; i < 8; i++) c = (c >>> 1) ^ ((c & 1) ? 0xedb88320 : 0); } return (c ^ 0xffffffff) >>> 0; };
+    const chunk = (t, d) => { const l = Buffer.from(t), s = Buffer.alloc(4), c = Buffer.alloc(4); s.writeUInt32BE(d.length); c.writeUInt32BE(crc32(Buffer.concat([l, d]))); return Buffer.concat([s, l, d, c]); };
+    const h = Buffer.alloc(13); h.writeUInt32BE(60, 0); h.writeUInt32BE(40, 4); h[8] = 8; h[9] = 2;
+    const px = Buffer.alloc(40 * (1 + 60 * 3)); for (let y = 0; y < 40; y++) for (let x = 0; x < 60; x++) { const i = y * 181 + 1 + x * 3; px[i] = 200; px[i + 1] = 120; px[i + 2] = 90; }
+    return { name: 'r82.png', mimeType: 'image/png', buffer: Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', h), chunk('IDAT', zlib.deflateSync(px)), chunk('IEND', Buffer.alloc(0))]) };
+  }
+  // The characters of each card's name and of the line under it that are painted inside their boxes (not clipped by a
+  // line clamp, an ellipsis or the card), as in B2.
+  const seenOnCards = page => page.evaluate(() => [...document.querySelectorAll('#stockList [data-stock-id]')].map(r => {
+    const painted = el => { if (!el || el.hidden) return ''; const out = []; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), range = document.createRange(); let t;
+      while ((t = w.nextNode())) { let clip = { left: -1e9, right: 1e9, top: -1e9, bottom: 1e9 };
+        for (let e = t.parentElement; e && e !== r.parentElement; e = e.parentElement) { const s = getComputedStyle(e); if (s.overflow !== 'visible' || s.webkitLineClamp !== 'none' || e === r) { const b = e.getBoundingClientRect(); clip = { left: Math.max(clip.left, b.left), right: Math.min(clip.right, b.right), top: Math.max(clip.top, b.top), bottom: Math.min(clip.bottom, b.bottom) }; } }
+        const ell = getComputedStyle(t.parentElement).textOverflow === 'ellipsis' && t.parentElement.scrollWidth > t.parentElement.clientWidth + 1;
+        for (let i = 0; i < t.length; i++) { range.setStart(t, i); range.setEnd(t, i + 1); const q = [...range.getClientRects()];
+          if (!ell && q.length && q.every(z => z.right <= clip.right + 0.5 && z.left >= clip.left - 0.5 && z.bottom <= clip.bottom + 0.5 && z.top >= clip.top - 0.5)) out.push(t.data[i]); } }
+      return out.join(''); };
+    const n = r.querySelector('.name');
+    return { id: Number(r.dataset.stockId), seen: painted(n) + '|' + painted(r.querySelector('.meta')), title: n.title, fontSize: parseFloat(getComputedStyle(n).fontSize), photo: !!r.querySelector('.atk-user-photo') };
+  }));
+  async function check(page, scale, label) {
+    const rows = await seenOnCards(page);
+    const metrics = await page.evaluate(() => ({ scrollW: document.documentElement.scrollWidth, innerW: innerWidth,
+      small: [...document.querySelectorAll('#stockList button, #atkStockView button')].filter(b => { const r = b.getBoundingClientRect(); return r.width && r.height && (r.width < 44 || r.height < 44); }).length }));
+    console.log(JSON.stringify({ test: 'R82-P2', label, scale, rows, metrics, bundle: BUNDLE }));
+    expect(rows.length).toBe(NAMES.length);
+    for (const r of rows) {
+      const i = r.id - 300, seen = r.seen.replace(/\s+/g, '');
+      for (const w of WORDS[i]) expect(seen, `${NAMES[i]}: 「${w}」 is visible on the card`).toContain(w);
+      expect(r.title, 'the whole name stays the title').toBe(NAMES[i]);
+      expect(r.fontSize, 'not shrunk').toBeGreaterThanOrEqual(12 * scale);
+    }
+    expect(new Set(rows.map(r => r.seen.replace(/\s+/g, ''))).size, 'no two cards look the same').toBe(rows.length);
+    expect(metrics.scrollW, 'no horizontal scroll').toBeLessThanOrEqual(metrics.innerW);
+    expect(metrics.small, '44 px targets').toBe(0);
+    return rows;
+  }
+  for (const width of [320, 375, 393, 430]) for (const scale of [1, 2])
+    test(`R82 P2 cards ${width}px text ${scale * 100}%: count, pack, 増量 and unit are visible for every product; data unchanged`, async ({ browser }, info) => {
+      const { ctx, page } = await newPage(browser, info, width, { height: 900 });
+      try {
+        const initial = p2State();
+        await open(page, { [KEY]: initial, [PREF]: { stockView: 'cards' } }); await go(page, 'stock');
+        if (scale === 2) await double(page);
+        await settledBox(page.locator('#stockList'));
+        await check(page, scale, `${width}`);
+        await shot(page, info, `r82-p2-cards-${width}-${scale * 100}`);
+        expect(await stored(page)).toEqual(initial);
+      } finally { await ctx.close(); }
+    });
+  test('R82 P2: with a photo on one card, and in the detail sheet, the registered name is shown whole (320px, 200%)', async ({ browser }, info) => {
+    const { ctx, page } = await newPage(browser, info, 320, { height: 900 });
+    try {
+      const initial = p2State();
+      await open(page, { [KEY]: initial, [PREF]: { stockView: 'cards' } }); await go(page, 'stock');
+      const card = page.locator('#stockList [data-stock-id="300"]');
+      await card.locator('.name').click(); await page.click('.atk-photo-open');
+      await page.locator('#atkPhotoEditor input[type=file]').setInputFiles(png());
+      await expect(page.locator('.atk-photo-save')).toBeEnabled(); await page.click('.atk-photo-save');
+      await expect(page.locator('.atk-detail-photo')).toBeVisible(); await page.click('#sheet .close');
+      await expect(card.locator('.atk-user-photo')).toBeVisible();
+      await double(page); await settledBox(page.locator('#stockList'));
+      const rows = await check(page, 2, '320-photo');
+      expect(rows.find(r => r.id === 300).photo).toBe(true);
+      // The detail sheet: short heading, then the registered name exactly as stored, whole and wrapping.
+      await card.locator('.name').click(); await expect(page.locator('#modal')).toHaveClass(/on/);
+      await double(page);
+      const full = page.locator('#sheet .atk-detail-fullname');
+      await expect(full).toBeVisible();
+      await expect(full).toContainText(NAMES[0]);
+      const box = await full.evaluate(el => { const r = el.getBoundingClientRect(), s = el.closest('#sheet').getBoundingClientRect(); return { fits: r.left >= s.left - 0.5 && r.right <= s.right + 0.5, clipped: el.scrollWidth > el.clientWidth + 1, font: parseFloat(getComputedStyle(el).fontSize) }; });
+      expect(box).toMatchObject({ fits: true, clipped: false });
+      await shot(page, info, 'r82-p2-detail-320-200');
+      await page.click('#sheet .close');
+      // A product whose name the heading already shows (no type or size) keeps its sheet as before: no second name.
+      await page.locator('#stockList [data-stock-id="306"] .name').click();
+      await expect(page.locator('#sheet .atk-detail-fullname')).toHaveCount(0);
+      await expect(page.locator('#sheet .atk-detail-head')).toContainText(NAMES[6]);
+      await page.click('#sheet .close');
+      const after = await stored(page); expect(after).toEqual(initial);
+    } finally { await ctx.close(); }
+  });
+});

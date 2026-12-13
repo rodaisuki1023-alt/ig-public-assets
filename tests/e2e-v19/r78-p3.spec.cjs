@@ -77,3 +77,43 @@ test('補充の目安（試算）: each row is a list item and each add button n
   // the visible label is unchanged
   for (const b of await sheet.locator('.atk-insight-row button').all()) await expect(b).toHaveText('買い物リストに追加');
 });
+
+// 第82回 (Muse R81 P3): the days left in 補充の目安（試算） are shown only where the saved data gives them (the product's
+// own 1日に使う量 and a confirmed count: the same estimate as on its stock card); otherwise 未算出 with the reason.
+test('R82 補充の目安（試算）: days from a saved rate only (same as the stock card); otherwise 未算出 with the reason', async ({ page }) => {
+  const day = (n = 0) => { const d = new Date(); d.setDate(d.getDate() - n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const track = (ago, extra = {}) => ({ v: 1, base: 60, since: day(ago), perDay: 6, perPack: 60, refillDays: 5, pieceUnit: '枚', size: null, snoozeUntil: null, confirmedAt: day(ago), ...extra });
+  const s = baseState();
+  s.items = [
+    { id: 11, name: 'パンパース さらさらケア テープ M 60枚', cat: 'ベビー', qty: 1, unit: '袋', track: track(2) },
+    { id: 12, name: 'メリーズ さらさらエアスルー パンツ L 44枚', cat: 'ベビー', qty: 2, unit: '袋' },
+    { id: 13, name: 'グーン モレ0へ パンツ L 50枚', cat: 'ベビー', qty: 1, unit: '袋', track: track(60) },
+  ];
+  await open(page, { [KEY]: s });
+  const expected = await page.evaluate(() => items.map(x => {
+    const L = AtokoreStockLevels, UI = AtokoreStockLevelsUI, e = L.estimate(x, UI.today());
+    return { id: x.id, status: e.status, reason: e.reason || null, range: e.range || null };
+  }));
+  expect(expected.map(e => e.status)).toEqual(['estimate', 'none', 'unknown']);
+  await page.evaluate(() => showPremium('predict'));
+  const rows = page.locator('#sheet .atk-insight-row');
+  const textOf = async name => (await rows.filter({ hasText: name }).locator('.atk-insight-days').textContent()).trim();
+  const tracked = await textOf('さらさらケア');
+  const [a, b] = expected[0].range;
+  expect(tracked).toContain('あと' + a + '〜' + b + '日');
+  expect(tracked).toContain('1日6枚で計算');
+  // the stock card's own estimate gives the same numbers
+  await page.click('#sheet .close');
+  await go(page, 'stock');
+  await page.locator('#stockList [data-stock-id="11"] .name').click();
+  await expect(page.locator('#sheet')).toContainText('あと' + a + '〜' + b + '日');
+  await page.click('#sheet .close');
+  await page.evaluate(() => showPremium('predict'));
+  expect(await textOf('さらさらエアスルー')).toBe('残り日数：未算出（1日に使う量が登録されていないため。商品の「詳しく管理する」で登録すると計算します）');
+  const stale = await textOf('モレ0へ');
+  expect(stale).toMatch(/^残り日数：未算出。前回の確認から\d+日たちました/);
+  // no day count is written for the two without a basis
+  for (const t of [await textOf('さらさらエアスルー'), stale]) expect(t).not.toMatch(/あと\d/);
+  await expect(page.locator('#sheet')).toContainText('登録した「1日に使う量」がある商品だけ計算します');
+  expect(page.__errors).toEqual([]);
+});

@@ -274,6 +274,94 @@ test.describe('R79-3 recovery file freshness', () => {
     await expect(done(page)).toContainText('確定済みの最新の内容は入っていません');
     expect(page.__errors).toEqual([]); expect(b.__errors).toEqual([]);
   });
+
+  // 第82回 (Work M81-2 / L81-1): the check after the download ends within the limit; only the newest tap's check
+  // may change the line; closing the sheet releases what it started at once. The journal is wrapped (as in Work's
+  // recovery-post harness) so that a read can be held or never finish.
+  const wrapJournal = page => page.evaluate(() => {
+    const orig = AtokoreJournal, c = window.__rec = { mode: 'normal', held: [], live: 0, subs: 0 };
+    const wrap = fn => cb => { c.subs++; c.live++; const off = fn(cb); let done = false; return () => { if (!done) { done = true; c.live--; } off(); }; };
+    window.AtokoreJournal = { ...orig, onChange: wrap(orig.onChange), onHistory: wrap(orig.onHistory), recoveryDump() {
+      if (c.mode === 'pending') return new Promise(() => {});
+      if (c.mode === 'held') return new Promise((ok, no) => c.held.push(() => orig.recoveryDump().then(ok, no)));
+      return orig.recoveryDump();
+    } };
+  });
+  const sheetAgain = async page => {
+    await go(page, 'premium'); await page.locator('#atkBackupCard').click();
+    const save = page.locator('.atk-undo-recovery');
+    await expect(save).toBeVisible(); await expect(save).not.toHaveAttribute('aria-busy', 'true');
+    return save;
+  };
+
+  test('R82: the check after the download that never finishes ends at the limit and asks for another save', async ({ page }) => {
+    await unprovenSheet(page);
+    await page.evaluate(() => closeM());
+    await wrapJournal(page);
+    const save = await sheetAgain(page);
+    const before = await snap(page);
+    await page.evaluate(() => { window.__rec.mode = 'pending'; });
+    const body = await tap(page, save);
+    expect(body.journal.state.items[0].qty).toBe(33);
+    await expect(done(page)).toContainText('作成したファイルが最新か確認しています');
+    await expect(done(page)).toContainText('時間内に確認できませんでした', { timeout: 8000 });
+    await expect(done(page)).toContainText('もう一度押して保存し直してください');
+    await expect(done(page)).not.toContainText('時点の保存内容');
+    expect(await snap(page)).toEqual(before);
+    expect(page.__errors).toEqual([]);
+  });
+
+  test('R82: a late answer of an earlier tap does not replace what the newest tap found', async ({ page }) => {
+    await unprovenSheet(page);
+    await page.evaluate(() => closeM());
+    await wrapJournal(page);
+    const save = await sheetAgain(page);
+    await page.evaluate(() => { window.__rec.mode = 'held'; });
+    await tap(page, save);
+    // the first check times out, then answers late with a state that differs (another change in between)
+    await expect(done(page)).toContainText('時間内に確認できませんでした', { timeout: 8000 });
+    await page.evaluate(async () => { const o = window.AtokoreJournal, v = o.view(), d = JSON.parse(JSON.stringify(v.data)); d.items[0].qty = 34;
+      o.replace(d, v.rev, v.has); await o.flush(); });
+    await expect(save).not.toHaveAttribute('aria-busy', 'true');
+    await page.evaluate(() => { window.__rec.mode = 'normal'; window.__rec.held.splice(0).forEach(go => go()); });
+    await expect(done(page)).toContainText('時間内に確認できませんでした');
+    // two taps in a row: the first is held, the second checks at once; the first's late answer changes nothing
+    await page.evaluate(() => { window.__rec.mode = 'held'; });
+    await tap(page, save);
+    await page.evaluate(() => { window.__rec.mode = 'normal'; });
+    const latest = await tap(page, save);
+    expect(latest.journal.state.items[0].qty).toBe(34);
+    await expect(done(page)).toContainText('時点の保存内容');
+    const shown = await done(page).innerText();
+    await page.evaluate(async () => { const o = window.AtokoreJournal, v = o.view(), d = JSON.parse(JSON.stringify(v.data)); d.items[0].qty = 35;
+      o.replace(d, v.rev, v.has); await o.flush(); window.__rec.held.splice(0).forEach(go => go()); });
+    await expect.poll(() => page.evaluate(() => window.__rec.held.length)).toBe(0);
+    await page.waitForTimeout(300);   // (a fixed settle: the late answer is ignored, there is no event to wait for)
+    expect(await done(page).innerText()).toBe(shown);
+    expect(page.__errors).toEqual([]);
+  });
+
+  for (const way of ['close button', 'Escape', 'reopened', 'replaced by another sheet']) test(`R82: closing the sheet (${way}) releases its subscriptions at once`, async ({ page }) => {
+    await unprovenSheet(page);
+    await page.evaluate(() => closeM());
+    await wrapJournal(page);
+    const save = await sheetAgain(page);
+    expect(await page.evaluate(() => window.__rec.live)).toBe(2);
+    await page.evaluate(() => { window.__rec.mode = 'held'; });
+    await tap(page, save);   // a check is still running when the sheet goes
+    if (way === 'close button') await page.locator('#sheet .close').click();
+    if (way === 'Escape') await page.keyboard.press('Escape');
+    if (way === 'reopened') await page.evaluate(() => atkOpenBackup());
+    if (way === 'replaced by another sheet') await page.evaluate(() => openM('<p id="r82other">別の画面</p>'));
+    // no change of the store is needed for the release (the old reader let go only on the next change)
+    expect(await page.evaluate(() => window.__rec.live)).toBe(way === 'reopened' ? 2 : 0);
+    expect(await page.evaluate(() => window.__rec.subs)).toBe(way === 'reopened' ? 4 : 2);
+    await page.evaluate(() => { window.__rec.mode = 'normal'; window.__rec.held.splice(0).forEach(go => go()); });
+    await page.evaluate(async () => { adj(3, 1); await AtokoreJournal.flush(); });
+    expect(await page.evaluate(() => window.__rec.live)).toBe(way === 'reopened' ? 2 : 0);
+    if (way === 'reopened') await expect(done(page)).toHaveText('');
+    expect(page.__errors).toEqual([]);
+  });
 });
 
 // 第79回 (R79-4): offline, the worker's fallback can serve an older cached journal next to this page's data-safety.
@@ -300,6 +388,131 @@ test('a journal of an older round (cached script mix) offers no undo; after a re
   expect(await snap(page)).toEqual(kept);
   mixed = false;
   await page.reload(); await ready(page);
+  expect(await page.evaluate(() => AtokoreJournal.undoRule)).toBe(79);
+  await go(page, 'premium'); await page.locator('#atkBackupCard').click();
+  await page.locator('.atk-backup-undo').click();
+  await appConfirm(page, true);
+  await expect(page.locator('#atkSafetyBanner')).toContainText('復元前の状態に戻しました（保存を確定しました');
+  expect((await snap(page)).committed).toEqual(before.committed);
+  expect(page.__errors).toEqual([]);
+});
+
+// 第82回 (Muse R81 P3): the backup sheet when the undo is refused is a dialog named by visible headings (its title and
+// the refusal's own heading), described by the reason, with unique ids; the reason and the next step are above the
+// normal backup so they are on the first screen at 320px, and nothing is cut at 200 % text. Esc closes it and the focus
+// goes back to the card that opened it. When the data is locked and saving is also stopped, both reasons have their
+// own id and both describe the dialog.
+test('R82 P3: the refusal dialog has a visible name, its reason first, unique ids, Esc and focus back (4 widths, 100/200%)', async ({ page }) => {
+  let marked = 0;
+  await page.route(/\.js(\?|$)/, async route => {
+    const res = await route.fetch(); let body = await res.text();
+    if (/undoRule:\s*79\s*,/.test(body)) { marked++; body = body.replace(/undoRule:\s*79\s*,/, ''); }
+    await route.fulfill({ response: res, body });
+  });
+  await begin(page);
+  await pick(page);
+  await appConfirm(page, true);
+  await expect(page.locator('#atkSafetyBanner')).toContainText('復元しました（保存を確定しました');
+  expect(marked).toBe(1);
+  const kept = await snap(page);
+  await page.evaluate(() => document.getElementById('atkSafetyBanner')?.classList.remove('on'));
+  await go(page, 'premium');
+  const out = [];
+  for (const width of [320, 375, 393, 430]) for (const scale of [1, 2]) {
+    const height = width === 320 ? 568 : 844;
+    await page.setViewportSize({ width, height });
+    await page.locator('#atkBackupCard').click();
+    const note = page.locator('#atkUndoUnproven');
+    await expect(note).toContainText('アプリの更新の途中で');
+    if (scale === 2) await page.evaluate(() => { const all = [...document.querySelectorAll('#sheet *')]; /* not #sheet itself: it stays for the next opening */ const sizes = all.map(e => parseFloat(getComputedStyle(e).fontSize)); all.forEach((e, i) => e.style.setProperty('font-size', (sizes[i] * 2) + 'px', 'important')); });
+    const f = await page.evaluate(() => {
+      const m = document.getElementById('modal'), ids = [...document.querySelectorAll('[id]')].map(e => e.id);
+      const names = (m.getAttribute('aria-labelledby') || '').split(' ').filter(Boolean).map(id => document.getElementById(id));
+      const box = e => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; };
+      const sheet = document.getElementById('sheet'), noteEl = document.getElementById('atkUndoUnproven');
+      const next = document.querySelector('.atk-undo-reload'), normal = [...sheet.children].find(n => n.classList.contains('atk-backup-note'));
+      return { role: m.getAttribute('role'), modal: m.getAttribute('aria-modal'),
+        name: names.map(n => n && n.offsetParent !== null ? n.textContent : '<missing or hidden>').join(' '),
+        described: (m.getAttribute('aria-describedby') || '').split(' ').filter(Boolean),
+        dup: [...new Set(ids.filter((x, i) => ids.indexOf(x) !== i))], focus: document.activeElement?.id,
+        scrolled: sheet.scrollTop, note: box(noteEl), next: box(next), innerH: innerHeight, innerW: innerWidth,
+        beforeNormal: !!normal && !!(noteEl.compareDocumentPosition(normal) & Node.DOCUMENT_POSITION_FOLLOWING),
+        clipped: [noteEl, next, document.getElementById('atkUndoTitle')].some(e => e.scrollWidth > e.clientWidth + 1),
+        overflow: document.documentElement.scrollWidth - innerWidth, nextH: next.getBoundingClientRect().height };
+    });
+    out.push({ width, scale, ...f });
+    expect(f.role).toBe('dialog'); expect(f.modal).toBe('true');
+    expect(f.name).toBe('データのバックアップ 「復元する前の状態に戻す」は使えません');
+    expect(f.described).toContain('atkUndoUnproven');
+    expect(f.dup, 'unique ids').toEqual([]);
+    expect(f.focus).toBe('atkBackupTitle');
+    expect(f.beforeNormal, 'the refusal is above the normal backup').toBe(true);
+    expect(f.clipped).toBe(false); expect(f.overflow).toBeLessThanOrEqual(0); expect(f.nextH).toBeGreaterThanOrEqual(44);
+    // 100 %: the reason and the next step are on the first screen, without scrolling.
+    if (scale === 1) { expect(f.note.top).toBeGreaterThanOrEqual(0); expect(f.next.bottom).toBeLessThanOrEqual(f.innerH); }
+    else { await page.locator('.atk-undo-reload').scrollIntoViewIfNeeded(); await expect(page.locator('.atk-undo-reload')).toBeInViewport(); }
+    if (width === 320) await page.screenshot({ path: require('node:path').join(process.env.E2E_SCREEN_DIR || require('node:os').tmpdir(), `r82-p3-refusal-${width}-${scale * 100}.png`) });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#modal')).not.toHaveClass(/on/);
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('atkBackupCard');
+  }
+  console.log(JSON.stringify({ test: 'R82-P3-refusal', out }));
+  expect(await snap(page)).toEqual(kept);
+  // Locked and stopped together: two reasons, two ids, both describe the dialog.
+  await page.evaluate(() => { window.__atokoreStorageLock = true; const j = AtokoreJournal; window.AtokoreJournal = { ...j, failed: () => true, committedRev: () => null }; });
+  await page.locator('#atkBackupCard').click();
+  // the undo refusal (still mixed parts) is added when the copy check answers; waited for by its state, then all three
+  // reasons are expected to describe the dialog
+  await expect(page.locator('#atkUndoUnproven')).toContainText('アプリの更新の途中で');
+  const both = await page.evaluate(() => { const ids = [...document.querySelectorAll('[id]')].map(e => e.id); return { dup: [...new Set(ids.filter((x, i) => ids.indexOf(x) !== i))], described: document.getElementById('modal').getAttribute('aria-describedby'), lock: document.getElementById('atkLockReason')?.textContent || '' }; });
+  expect(both.dup).toEqual([]);
+  expect(both.described).toBe('atkRecoveryReason atkLockReason atkUndoUnproven');
+  expect(both.lock).toContain('保存を止めています');
+  await page.keyboard.press('Escape');
+  expect(page.__errors).toEqual([]);
+});
+
+// 第82回 (Work L81-2): an older journal without undoCheck (176a938 has neither undoCheck nor recoveryDump) next to this
+// data-safety. Without a copy nothing is shown; with one, the undo is refused with the reason, a reload button and the
+// recovery file (which says its authoritative part is missing); after the reload the parts match and the undo works.
+test('a cached journal without undoCheck: no copy stays silent; a copy is refused with the reason, reload and the recovery file', async ({ page }) => {
+  let mixed = true, marked = 0;
+  await page.route(/\.js(\?|$)/, async route => {
+    const res = await route.fetch(); let body = await res.text();
+    if (mixed && /undoCheck,recoveryDump,/.test(body)) { marked++; body = body.replace(/undoCheck,recoveryDump,/, '').replace(/undoRule:\s*79\s*,/, ''); }
+    await route.fulfill({ response: res, body });
+  });
+  // no older copy in the fixture: before the restore there is no copy at all
+  const before = await begin(page, { [KEY]: baseState(), [HISTORY]: [{ title: 'synthetic previous history' }] });
+  expect(marked).toBe(1);
+  expect(await page.evaluate(() => [typeof AtokoreJournal.undoCheck, typeof AtokoreJournal.recoveryDump, AtokoreJournal.undoRule])).toEqual(['undefined', 'undefined', undefined]);
+  expect(await page.evaluate(async () => (await AtokoreJournal.readWholeMeta()).undo)).toBeNull();
+  await go(page, 'premium'); await page.locator('#atkBackupCard').click();
+  await expect(page.locator('.atk-backup-primary')).toBeVisible();
+  await page.waitForTimeout(300);   // (the copy check is asynchronous and shows nothing in this case: no event to wait for)
+  await expect(page.locator('#atkUndoUnproven')).toHaveCount(0);
+  await expect(page.locator('.atk-backup-undo')).toHaveCount(0);
+  await page.evaluate(() => closeM());
+  await pick(page);
+  await appConfirm(page, true);
+  await expect(page.locator('#atkSafetyBanner')).toContainText('復元しました（保存を確定しました');
+  const kept = await snap(page);
+  await go(page, 'premium'); await page.locator('#atkBackupCard').click();
+  await expect(page.locator('#atkUndoUnproven')).toContainText('アプリの更新の途中で、画面の部品の版がそろっていないため（再読み込みすると直ります）');
+  await expect(page.locator('.atk-backup-undo')).toHaveCount(0);
+  await expect(page.locator('.atk-undo-reload')).toBeVisible();
+  const save = page.locator('.atk-undo-recovery');
+  await expect(save).toBeVisible();
+  await expect(save).not.toHaveAttribute('aria-busy', 'true');
+  const [d] = await Promise.all([page.waitForEvent('download'), save.click()]);
+  const body = JSON.parse(require('node:fs').readFileSync(await d.path(), 'utf8'));
+  expect(body.journalMissing).toEqual({ reason: 'no-journal' });
+  await expect(page.locator('.atk-undo-recovery-status')).toContainText('読み出す部品がないため');
+  await expect(page.locator('.atk-undo-recovery-status')).toContainText('確定済みの最新の内容は入っていません');
+  expect(await snap(page)).toEqual(kept);
+  mixed = false;
+  await Promise.all([page.waitForEvent('load'), page.locator('.atk-undo-reload').click()]);
+  await ready(page);
   expect(await page.evaluate(() => AtokoreJournal.undoRule)).toBe(79);
   await go(page, 'premium'); await page.locator('#atkBackupCard').click();
   await page.locator('.atk-backup-undo').click();

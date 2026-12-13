@@ -30,3 +30,8 @@ body.atk-v17.atk-fs-tiny .atk-stock-list-mode #stockList .name{font-size:12px!im
 body.atk-v17.atk-fs-small .atk-stock-list-mode #stockList .name{font-size:13px!important}
 body.atk-v17.atk-fs-large .atk-stock-list-mode #stockList .name{font-size:18px!important}
 body.atk-v17 .atk-stock-list-mode #stockList .meta[hidden]{display:none!important}
+/* 第82回 (Muse R81 P2): the registered name in full under the detail sheet's short heading; wraps, never cut or shrunk. */
+.atk-detail-head .atk-detail-fullname{margin:6px 0 0;color:#4f413a;overflow-wrap:anywhere}
+.atk-detail-head .atk-detail-fullname span{display:inline-block;margin-right:6px;padding:0 6px;border-radius:6px;background:#f3e8e1;color:#6b5d55;font-weight:700}
+/* 第82回 (Muse R81 P3): the heading of the refusal to undo a restore (same look as the recovery title). */
+.atk-backup-undo-slot .atk-undo-title{font-size:15px;line-height:1.5;margin:14px 0 4px;color:#4A3029;overflow-wrap:anywhere}
