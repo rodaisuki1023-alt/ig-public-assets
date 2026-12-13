@@ -7,12 +7,23 @@ function forecast(x){const qty=Math.max(0,Number(x.qty)||0),min=x.minQty==null||
 function valuation(x){const qty=Math.max(0,Number(x.qty)||0),price=Number(x.price),total=Number(x.purchaseTotal);if(x.freeConfirmed===true)return {value:0,recorded:true,free:true,basis:'無料と確認済み'};if(Number.isFinite(price)&&price>0)return {value:price*qty,recorded:true,basis:'記録した購入価格 '+price.toLocaleString()+'円 × 現在の数量 '+qty+(x.unit||'個')};if(Number.isFinite(total)&&total>0)return {value:total,recorded:true,basis:'保存済みの購入合計 '+total.toLocaleString()+'円（現在の残量に連動しない参考額）'};return {value:0,recorded:false,basis:'価格未記録・合計に含みません'}}
 const api={forecast,valuation};root.AtokoreInsights=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;if(!doc)return;
 const all=()=>{try{return items}catch(_){return []}};
+// 第82回 (Muse R81 P3): the days left are shown only where they can be computed from what was saved (the product's
+// own 1日に使う量 and a confirmed count, the same estimate as on its stock card). Otherwise the line says 未算出 and why;
+// no number is guessed from the count alone.
+function daysText(x){
+ const L=root.AtokoreStockLevels,UI=root.AtokoreStockLevelsUI;
+ if(!L||!UI)return '残り日数：未算出（見積もりの部品を読み込めていないため）';
+ const e=L.estimate(x,UI.today());
+ if(e.status==='estimate'){const u=L.units(x),t=L.readTrack(x.track);return UI.estimateText(e,{container:u.container?u.unit:'',piece:t?.pieceUnit||u.piece})}
+ if(e.status==='unknown')return '残り日数：未算出。'+UI.estimateText(e,{container:'',piece:''});
+ return '残り日数：未算出（1日に使う量が登録されていないため。商品の「詳しく管理する」で登録すると計算します）';
+}
 const close='<button class="close" onclick="closeM()">閉じる</button>';
 const oldShow=root.showPremium;
 root.showPremium=function(k){
  if(k==='predict'){
   const rows=all().map(x=>({x,...forecast(x)})).sort((a,b)=>a.priority-b.priority||a.qty-b.qty);
-  root.openM(close+'<h2>補充の目安（試算）</h2><p class="atk-insight-note">現在の登録数量と補充目安を比較した試算です。実際の不足日や購入時期を予測・保証するものではありません。消費ペースはまだ計測していません。</p>'+rows.map(r=>'<div class="atk-insight-row"><strong>'+esc(r.x.name)+'：'+r.label+'</strong><p>根拠：'+esc(r.x.qtyBasis==='unopened'?'未開封の予備':'残り')+r.qty+esc(r.x.unit||'個')+' ／ 補充目安 '+r.min+esc(r.x.unit||'個')+'以下'+(r.x.purchase?' ／ 前回購入日 '+esc(r.x.purchase):' ／ 購入日未記録')+'</p><button class="btn" onclick="premiumBuy('+Number(r.x.id)+')">買い物リストに追加</button></div>').join('')+(!rows.length?'<p>ストックを登録すると表示されます。</p>':''));return;
+  root.openM(close+'<h2>補充の目安（試算）</h2><p class="atk-insight-note">現在の登録数量と補充目安を比較した試算です。実際の不足日や購入時期を予測・保証するものではありません。消費ペースはまだ計測していません。残りの日数は、登録した「1日に使う量」がある商品だけ計算します（それ以外は「未算出」）。</p>'+(rows.length?'<div role="list" aria-label="商品ごとの補充の目安">':'')+rows.map(r=>'<div class="atk-insight-row" role="listitem"><strong>'+esc(r.x.name)+'：'+r.label+'</strong><p>根拠：'+esc(r.x.qtyBasis==='unopened'?'未開封の予備':'残り')+r.qty+esc(r.x.unit||'個')+' ／ 補充目安 '+r.min+esc(r.x.unit||'個')+'以下'+(r.x.purchase?' ／ 前回購入日 '+esc(r.x.purchase):' ／ 購入日未記録')+'</p><p class="atk-insight-days">'+esc(daysText(r.x))+'</p><button class="btn" onclick="premiumBuy('+Number(r.x.id)+')" aria-label="'+esc(r.x.name)+'を買い物リストに追加">買い物リストに追加</button></div>').join('')+(rows.length?'</div>':'')+(!rows.length?'<p>ストックを登録すると表示されます。</p>':''));return;
  }
  if(k==='money'){
   // W2 item 7: products without a price say "価格未記録" (never ¥0); 0円 only when confirmed free.

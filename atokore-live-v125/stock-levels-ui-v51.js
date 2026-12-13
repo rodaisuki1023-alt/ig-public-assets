@@ -60,6 +60,15 @@ function estimateText(e,unit){
  const left=e.packs!=null?'約'+e.packs+unit.container+'（'+e.remaining+unit.piece+'）':'約'+e.remaining+unit.piece;
  return '見積もり：残り'+left+'・あと'+e.range[0]+'〜'+e.range[1]+'日（'+e.since.slice(5).replace('-','/')+'時点の数から1日'+amount(e.perDay)+unit.piece+'で計算）。実際の在庫数とは別です。';
 }
+function refillText(item,day){
+ const plan=L.refillPlan(item,day);
+ if(plan.status!=='estimate')return '';
+ const short=date=>date.slice(5).replace('-','/');
+ const windowText=plan.due?'今日から確認':short(plan.early)+'から確認';
+ const end=plan.early===plan.late?'':'（遅くとも'+short(plan.late)+'ごろが目安）';
+ const recent=plan.purchaseDays.length?'。記録した直近の購入：'+plan.purchaseDays.map(short).join('、'):'';
+ return '買い足しの目安：'+windowText+end+(plan.snoozed?'・後で確認に設定中':'')+recent+'。';
+}
 // The last correction (まだある／使い切った) can be put back while nothing else changed the estimate.
 let lastFix=null;
 const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
@@ -134,6 +143,7 @@ function sectionHTML(x){
  const id=Number(x.id),t=today(),d=L.displayLevel(x,t),e=L.estimate(x,t),track=L.readTrack(x.track),u=L.units(x);
  // Text for the estimate: bags/boxes counted as containers, pieces inside (枚/個).
  const unit={container:u.container?u.unit:'',piece:track?.pieceUnit||u.piece},pu=esc(unit.piece);
+ const purchaseHint=track?refillText(x,t):'';
  const src=d.source==='manual'?'（自分で設定）':d.source==='estimate'?'（見積もり）':d.source==='count'?'（在庫数から）':'';
  const btn=(lv)=>'<button type="button" data-atk-level-set="'+lv+'" aria-pressed="'+(x.level===lv)+'">'+esc(L.LABEL[lv])+'</button>';
  return '<section class="atk-level" data-atk-level-id="'+id+'" aria-label="残りの目安">'+
@@ -141,7 +151,7 @@ function sectionHTML(x){
   '<div class="atk-level-buttons" role="group" aria-label="残りの目安を選ぶ">'+L.LEVELS.map(btn).join('')+'</div>'+
   (x.level?manualNote(x,t)+'<button type="button" class="atk-level-link" data-atk-level-clear>自分で選んだ目安を外す</button>':'')+
   '<details class="atk-level-detail"'+(track?' open':'')+'><summary>詳しく管理する（任意）</summary>'+
-  (track?'<p class="atk-level-estimate" role="status">'+esc(estimateText(e,unit))+'</p>'+
+  (track?'<p class="atk-level-estimate" role="status">'+esc(estimateText(e,unit))+'</p>'+(purchaseHint?'<p class="atk-level-note" data-atk-refill-window>'+esc(purchaseHint)+'</p>':'')+
     '<div class="atk-level-fix" role="group" aria-label="見積もりを直す"><button type="button" data-atk-level-fix="still">まだある</button><button type="button" data-atk-level-fix="usedUp">使い切った</button><button type="button" data-atk-level-fix="later">後で確認</button></div>'+
     '<details class="atk-level-edit"><summary>設定を変える（1袋の数・1日の量）</summary><p class="atk-level-note">'+esc(settingsText(track,unit))+'</p>'+
      (u.container?'<label class="atk-level-field">1'+esc(u.unit)+'あたり<input type="number" inputmode="numeric" min="1" step="1" data-atk-level-edit-pack value="'+esc(track.perPack??'')+'"><span>'+pu+'</span></label>':'')+

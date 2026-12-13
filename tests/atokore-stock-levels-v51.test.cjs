@@ -229,3 +229,21 @@ test('float clean-up removes representation noise only',()=>{
  assert.equal(L.readTrack(old.track).perDay,5.599999904632568,'not rewritten on read');
  assert.equal(L.editTrack(old,{mode:'total',perDay:'',today:'2026-11-20',now:1}).track.perDay,5.6,'normalized when saved');
 });
+
+test('refill dates use the estimated range and lead time, while recent purchases explain the estimate',()=>{
+ const {track}=L.startTrack({units:120,perDay:6,refillDays:5,today:T,now:Date.parse(T+'T01:00:00Z')});
+ const item=diaper({track});
+ const plan=L.refillPlan(item,T);
+ assert.deepEqual(plan,{status:'estimate',early:day(13),late:day(17),due:false,snoozed:false,purchaseDays:[]});
+ const purchase=L.purchaseEntry(item,1,{today:day(1),now:Date.parse(day(1)+'T01:00:00Z'),key:'next'});
+ // Use a fixed-size piece receipt to avoid guessing quantities from a bag without a conversion.
+ const receipt={...purchase.entry,unit:'枚',pu:'枚',u:30};
+ const bought={...item,[purchase.field]:receipt};
+ const snapshot=JSON.stringify(bought);
+ assert.deepEqual(L.refillPlan(bought,day(1)).purchaseDays,[day(1)]);
+ assert.ok(L.refillPlan(bought,day(1)).early>plan.early);
+ assert.equal(JSON.stringify(bought),snapshot);
+ assert.equal(L.refillPlan(item,day(20)).due,true);
+ assert.deepEqual(L.refillPlan(item,day(L.STALE_DAYS+1)),{status:'unknown'});
+ assert.deepEqual(L.refillPlan(diaper(),T),{status:'none'});
+});

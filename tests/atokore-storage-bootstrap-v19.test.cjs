@@ -10,7 +10,7 @@ const { execFileSync } = require('node:child_process');
 
 const repo = path.resolve(__dirname, '..');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'atokore-boot-'));
-execFileSync('python3', ['-I', path.join(repo, 'scripts/atokore/build-preview.py'), path.join(repo, 'atokore-live-v125'), path.join(out, 'v19'), '19'], { stdio: 'ignore' });
+execFileSync('python3', ['-B', '-I', path.join(repo, 'scripts/atokore/build-preview.py'), path.join(repo, 'atokore-live-v125'), path.join(out, 'v19'), '19'], { stdio: 'ignore' });
 const { run } = require(path.join(out, 'v19', 'storage-bootstrap-v19.js'));
 
 const KEY = 'atokorePreviewTrialV19', HISTORY = 'atokorePreviewHistoryV19';

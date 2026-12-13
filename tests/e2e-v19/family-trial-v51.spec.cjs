@@ -113,3 +113,47 @@ for (const width of [320, 393]) test(`family trial fits ${width}px with 44px tar
   expect(f.right).toBeLessThanOrEqual(width);
   expect(f.scroll).toBeLessThanOrEqual(0);
 });
+
+test('one tap filters to the viewing person’s synthetic purchase and preparation assignments', async ({ page }) => {
+  const external = await start(page);
+  await row(page, 'おしりふき').locator('[data-ft-assign]').selectOption({ label: 'パパ' });
+  const toggle = trial(page).locator('[data-ft-mine]');
+  await toggle.tap();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(toggle).toBeFocused();
+  await expect(row(page, 'おしりふき')).toHaveCount(0);
+  await expect(trial(page).locator('.atk-ft-child')).toHaveCount(1);
+  await viewer(page, 'パパ');
+  await expect(row(page, 'おしりふき')).toBeVisible();
+  await expect(trial(page).locator('.atk-ft-child')).toContainText('下の子');
+  const size = await toggle.boundingBox();
+  expect(size.height).toBeGreaterThanOrEqual(44);
+  expect(external).toEqual([]);
+});
+
+test('one trial delivery consumes one daily slot even when it bundles three events', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T18:00:00+09:00'));
+  const external = await start(page);
+  const ui = trial(page);
+  await expect(notes(page)).toContainText('3件をまとめて1通');
+  await ui.locator('[data-ft-deliver]').click();
+  await expect(ui.locator('.atk-ft-note')).toContainText('1通を届いたことにしました');
+
+  // Reopen a legacy trial record containing one row per event of this single delivery.
+  await page.evaluate(() => {
+    const key = 'atokorePreviewFamilyTrialV19';
+    const state = JSON.parse(localStorage.getItem(key));
+    state.sent = state.sent.flatMap(row => row.ids.map(id => ({ id, at: row.at, recipientId: row.recipientId })));
+    localStorage.setItem(key, JSON.stringify(state));
+  });
+  await page.reload();
+  await go(page, 'premium');
+  await ui.locator('summary').click();
+  await expect(notes(page)).not.toContainText('届く：');
+  await viewer(page, 'パパ');
+  await row(page, 'おしりふき').locator('[data-ft-assign]').selectOption({ label: 'ママ' });
+  await viewer(page, 'ママ');
+  await expect(ui.locator('.atk-ft-send')).toContainText('買い物のお願い');
+  await expect(notes(page)).not.toContainText('1日3件までなので翌朝に');
+  expect(external).toEqual([]);
+});

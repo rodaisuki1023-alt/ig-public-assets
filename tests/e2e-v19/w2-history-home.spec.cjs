@@ -14,8 +14,7 @@ test('one product opens its detail; several open the list of targets; a deleted 
   await page.evaluate(() => { stockSelectMode = true; stockSelected.add(1); stockSelected.add(3); moveSelectedToBuy(); });
   await page.evaluate(() => delItem(3)); await appConfirm(page, true); // 卵 deleted
   await go(page, 'home');
-  const titles = await history(page).locator('strong').allTextContents();
-  expect(titles).toEqual(['この端末：卵をストックから削除', 'この端末：牛乳 ほか1商品を買い物リストに追加', 'この端末：牛乳の在庫数を変更']);
+  await expect(history(page).locator('strong')).toHaveText(['この端末：卵をストックから削除', 'この端末：牛乳 ほか1商品を買い物リストに追加', 'この端末：牛乳の在庫数を変更']);
   await expect(history(page).nth(2).locator('small')).toHaveText('1本 → 2本');
   await expect(page.locator('#atkHomeActivity')).not.toContainText('自分');
 
@@ -75,7 +74,7 @@ test('sharing: the member name is the actor, records from before sharing are lab
     await open(page, { [KEY]: baseState() });
     await go(page, 'stock');
     await page.locator('#stockList [data-stock-id="1"] .qty button').last().click(); // before sharing
-    await page.waitForTimeout(50);
+    await expect.poll(() => page.evaluate(() => AtokoreHistory.recent().map(row => row.title))).toContain('在庫数を変更');
     await go(page, 'premium'); await page.click('#atkHouseholdCard');
     await page.getByRole('button', { name: 'Googleでログイン', exact: true }).click();
     await page.fill('#atkHhName', 'パパ'); await page.getByRole('button', { name: '世帯を作る', exact: true }).click(); await appConfirm(page, true);

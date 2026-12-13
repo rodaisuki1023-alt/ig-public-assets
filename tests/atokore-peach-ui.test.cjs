@@ -8,12 +8,22 @@ test('all five primary diaper brands are recognized separately',()=>{
  const names=[['パンパース','Pampers'],['グーン','GOO.N'],['マミーポコ','MamyPoko'],['ムーニー','moony'],['メリーズ','Merries']];
  for(const [jp,en] of names){const result=ui.describe({name:jp+' さらさら おむつ パンツ M 60枚',cat:'ベビー'});assert.equal(result.brand.en,en);}
 });
-test('SKU type and size appear but changing pack count is not featured in cards',()=>{
+// 第82回 (Muse R81 P2): intended contract change. The count used to be left out of the card label, so two packs of one
+// series (64枚 ×2パック 増量品 / 58枚 ×2パック) looked the same in 写真3列 and in the detail sheet. The count written in
+// the name now stays in the label, where it was; type and size still move to the line under it; nothing is added.
+test('SKU type and size move under the label; the count written in the name stays in it, unchanged',()=>{
  const x=ui.describe({name:'パンパース さらさらケア おむつ パンツ M 60枚',cat:'ベビー'});
- assert.equal(x.type,'パンツ');assert.equal(x.size,'M');assert.equal(x.line,'さらさらケア');
+ assert.equal(x.type,'パンツ');assert.equal(x.size,'M');assert.equal(x.line,'さらさらケア 60枚');
  const y=ui.describe({name:'マミーポコ 夜用パンツ ビッグ 48枚',cat:'ベビー'});
- assert.equal(y.brand.en,'MamyPoko');assert.equal(y.size,'ビッグ');
- assert.doesNotMatch(x.line,/60枚/);assert.doesNotMatch(y.line,/48枚/);
+ assert.equal(y.brand.en,'MamyPoko');assert.equal(y.size,'ビッグ');assert.equal(y.line,'夜用 48枚');
+ const a=ui.describe({name:'パンパース さらさらケア テープ Mサイズ 64枚 ×2パック 増量品',cat:'ベビー'});
+ const b=ui.describe({name:'パンパース さらさらケア テープ Mサイズ 58枚 ×2パック',cat:'ベビー'});
+ assert.equal(a.size,'M');assert.equal(a.line,'さらさらケア 64枚 ×2パック 増量品');assert.equal(b.line,'さらさらケア 58枚 ×2パック');
+ // no series: the kind and the count; a volume keeps its L (never read as a size)
+ assert.equal(ui.describe({name:'パンパース テープ M 64枚',cat:'ベビー'}).line,'おむつ 64枚');
+ const milk=ui.describe({name:'明治 ほほえみ らくらくミルク 240mL',cat:'ベビー'});assert.equal(milk.line,'ほほえみ らくらくミルク 240mL');assert.equal(milk.size,'');
+ // a name without a count gets none
+ assert.equal(ui.describe({name:'パンパース さらさらケア おむつ テープ M',cat:'ベビー'}).line,'さらさらケア');
 });
 test('legacy generic item is preserved, no brand guessing and HTML is escaped',()=>{
  const x=ui.describe({name:'オムツ',cat:'ベビー'});assert.equal(x.brand,null);
@@ -25,7 +35,7 @@ test('integrations stay on the existing storage and action layer',()=>{
  const script=fs.readFileSync(path.join(dir,'atokore-redesign.js'),'utf8');
  const css=fs.readFileSync(path.join(dir,'atokore-theme.css'),'utf8');
  const worker=fs.readFileSync(path.join(dir,'service-worker.js'),'utf8');
- assert.match(index,/atokore-theme\.css\?v=51\.1/);assert.match(index,/atokore-redesign\.js\?v=51\.1/);
+ assert.match(index,/atokore-theme\.css\?v=51\.1/);assert.match(index,/atokore-redesign\.js\?v=82\.1/);
  assert.match(worker,/\.\/atokore-theme\.css/);assert.match(worker,/\.\/atokore-redesign\.js/);
  assert.match(script,/root\.registerItem\(\)/);
  assert.match(script,/root\.showPremium\('receipt'\)/);

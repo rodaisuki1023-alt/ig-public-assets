@@ -31,25 +31,34 @@ test('undo of an earlier local restore cannot replace a joined household on eith
     await expect(b.page.locator('#atkHouseholdStatus')).toHaveText(/^(\d+人で共有中|家族と共有中)$/);
     const beforeA = await stored(a.page), beforeB = await stored(b.page);
     const undoBefore = await a.page.evaluate(k => localStorage.getItem(k + 'BeforeRestore'), KEY);
+    // 第79回: joining made the family sync write its server view as a whole (a replace of this version) after the
+    // restore this copy belongs to, so the copy is superseded: the journal refuses it, and the sheet offers no undo,
+    // says why, and shows that restoring is blocked while sharing. (A copy still offered when the person joins is
+    // refused at the tap with the sharing banner: the next test.)
+    expect(await a.page.evaluate(() => AtokoreJournal.undoCheck())).toMatchObject({ ok: false, code: 'undo-superseded' });
     await a.page.evaluate(() => atkOpenBackup());
-    await a.page.click('.atk-backup-undo');
-    // If old code asks, exercise the dangerous confirmation rather than stopping at its dialog.
-    if (await a.page.locator('#atkConfirm').count()) await appConfirm(a.page, true);
+    await expect(a.page.locator('#atkUndoUnproven')).toContainText('家族共有の同期');
+    await expect(a.page.locator('.atk-backup-undo')).toHaveCount(0);
+    await expect(a.page.locator('.atk-backup-blocked')).toContainText('家族共有に参加している間');
     // Let the real local-first watcher notice changes, then explicitly synchronize both devices.
     await a.page.waitForTimeout(1700);
     await a.page.evaluate(() => AtokoreHousehold.syncNow());
     await b.page.evaluate(() => AtokoreHousehold.syncNow());
     const afterA = await stored(a.page), afterB = await stored(b.page);
     console.info(JSON.stringify({ scenario: 'undo-while-sharing', localUnchanged: JSON.stringify(afterA) === JSON.stringify(beforeA), partnerUnchanged: JSON.stringify(afterB) === JSON.stringify(beforeB) }));
-    await expect(a.page.locator('#atkSafetyBanner')).toContainText('家族共有に参加している間');
     expect(afterA).toEqual(beforeA); expect(afterB).toEqual(beforeB);
     expect(await a.page.evaluate(k => localStorage.getItem(k + 'BeforeRestore'), KEY)).toBe(undoBefore);
+    expect(await a.page.evaluate(() => AtokoreJournal.undoCheck())).toMatchObject({ ok: false, code: 'undo-superseded' });
     expect(a.page.__errors).toEqual([]); expect(b.page.__errors).toEqual([]);
   } finally { await a.ctx.close(); await b.ctx.close(); }
 });
 
 test('joining while the undo confirmation is open rechecks membership before changing data or photos', async ({ page }) => {
   await open(page, { [KEY]: baseState(), [KEY + 'BeforeRestore']: { at: 1, data: previous() } });
+  // 第65回: the older undo copy is imported into the journal at start (then its old key is removed). The sheet
+  // shows 「復元する前の状態に戻す」 from the journal, so it is opened once that import is done (WebKit was sometimes
+  // faster than the import: 2 of 20 runs, the same on 0087bda).
+  await page.waitForFunction(k => localStorage.getItem(k + 'BeforeRestore') === null, KEY);
   const before = await stored(page);
   // This test isolates the membership transition during the asynchronous confirmation.
   await page.evaluate(() => {
@@ -80,6 +89,10 @@ test('joining during file-restore confirmation cannot replace saved data or phot
       parsePhotos: () => [],
       countPhotos: async () => 0,
       replaceAll: () => { window.__testPhotoReplacements++; },
+      // 第65回 (H64-2): a restore needs the whole restore part of the photo module (otherwise it is refused before the
+      // confirmation, which this test is not about). Any call is counted as a photo change.
+      stageRestore: async () => { window.__testPhotoReplacements++; },
+      activateRestore: async () => { window.__testPhotoReplacements++; return 'done'; },
     };
     atkOpenBackup();
   });

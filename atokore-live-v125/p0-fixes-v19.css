@@ -53,8 +53,20 @@ body .atk-edit-form{clear:both;padding-top:4px}
 }
 #atkSafetyBanner[data-kind="info"]{background:#F4FAF6;color:#265C40;border-color:#BFDCCB}
 #atkSafetyBanner.on{display:flex}
-#atkSafetyBanner .atk-safety-text{flex:1;min-width:0}
-#atkSafetyBanner .atk-safety-close{flex:0 0 auto;min-height:36px;padding:0 10px;border:0;border-radius:10px;background:#ffffffb3;color:inherit;font-weight:800}
+#atkSafetyBanner .atk-safety-body{flex:1;min-width:0;max-height:calc(100dvh - 46px - env(safe-area-inset-top,0px));overflow-y:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+#atkSafetyBanner .atk-safety-text{display:block}
+#atkSafetyBanner .atk-safety-close{flex:0 0 auto;min-height:44px;min-width:44px;padding:0 12px;border:0;border-radius:10px;background:#ffffffb3;color:inherit;font-weight:800}
+#atkSafetyBanner .atk-safety-action{min-height:44px;max-width:100%;margin-top:8px;padding:0 14px;border:1.5px solid currentColor;border-radius:10px;background:#fff;color:inherit;font:inherit;font-weight:800;white-space:normal;overflow-wrap:anywhere}
+#atkSafetyBanner .atk-safety-action[hidden]{display:none}
+
+/* 第61回 (Muse B-1): the save-stopped warning sits in the page flow at the top of the content (pushes, never covers). */
+.atk-save-stopped{margin:10px 12px 4px;padding:12px 14px;border-radius:14px;background:#FFF1EE;color:#8A2F22;border:1.5px solid #E7B5A9;font-size:13px;line-height:1.55;font-weight:700;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.atk-save-stopped[hidden]{display:none}
+.atk-save-stopped-text{flex:1 1 12em;margin:0;min-width:0;overflow-wrap:anywhere}
+.atk-save-stopped-action{flex:1 0 auto;min-height:44px;padding:0 14px;border:1.5px solid currentColor;border-radius:10px;background:#fff;color:inherit;font:inherit;font-weight:800}
+/* 第63回: a long action label (「写真を除いて仕上げる」 at text 200%, 320 px) wraps inside the warning instead of widening the page. */
+.atk-save-stopped-action{max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.atk-save-state{margin:4px 0 8px;font-size:12px;color:#5B6472;font-weight:700}
 
 /* 5) Backup card and sheet */
 .atk-backup-card{width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer}
@@ -64,6 +76,11 @@ body .atk-edit-form{clear:both;padding-top:4px}
 .atk-backup-primary{border:0;background:var(--atk-brand,#A85647);color:#fff}
 .atk-backup-secondary{border:1.5px solid #D9A18E;background:#FFF8F3;color:#8A4535}
 .atk-backup-undo{border:1px solid #E3D4CC;background:#fff;color:#6E5E57}
+/* 第59回 (UX P1): a stopped (disabled) normal button no longer looks like the main action; the recovery part has its own headings. */
+.atk-backup-primary:disabled,.atk-backup-secondary:disabled{background:#F2ECE8;color:#9A8B84;border:1px dashed #D8CCC5}
+.atk-recovery-title,.atk-backup-normal-title{font-size:15px;line-height:1.5;margin:14px 0 4px;color:#4A3029}
+.atk-backup-normal-title{border-top:1px solid #EADFD8;padding-top:12px;color:#6E5E57}
+.atk-recovery-status{font-size:13px}
 .atk-backup-file{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 .atk-backup-status{min-height:1.4em;font-size:12px;color:#8A2F22;margin:8px 0 0}
 /* W2: restore replaces everything; while sharing it is not available. */

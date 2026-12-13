@@ -17,16 +17,31 @@ function describe(item){
  const raw=String(item?.name||'').normalize('NFKC').trim();
  const brand=BRANDS.find(b=>b.re.test(raw))||null;
  const match=raw.match(/(?:^|[\s・／\/()])(?:サイズ)?(ビッグより大きい|ビッグ|BIG|XXL|XL|新生児|[SML])(?=$|[\s・／\/()0-9])/i)||raw.match(/オムツ([SML])$/i);
- const size=match?(match[1]||'').toUpperCase().replace('BIG','ビッグ'):'';
+ // 第82回: 「Mサイズ」 written that way is the size too (it was left in the name, where a cut label hid it).
+ const sized=match?null:raw.match(/(?:^|[\s・／\/()])(XXL|XL|[SML])サイズ(?=$|[\s・／\/()0-9])/);
+ const size=match?(match[1]||'').toUpperCase().replace('BIG','ビッグ'):sized?sized[1]:'';
+ const sizeWord=sized?sized[1]+'サイズ':size;
  const type=/パンツ/.test(raw)?'パンツ':/テープ/.test(raw)?'テープ':/液体/.test(raw)?'液体':/キューブ/.test(raw)?'キューブ':/スティック/.test(raw)?'スティック':/缶/.test(raw)?'缶':'';
- let line=brand?raw.replace(brand.re,'').trim():raw;
- line=line.replace(/[0-9]{1,4}\s*(?:枚|g|mL|ml)(?=$|[\s・／\/()])/gi,' ');
- line=line.replace(/液体ミルク|粉ミルク/g,' ');
-  if(type)line=line.replace(type,' ');
- if(size)line=line.replace(size,' ');
- line=line.replace(/おむつ|オムツ|粉ミルク/g,' ').replace(/\s+/g,' ').trim();
- // Without a series, name the product kind (おむつ・粉ミルク …) instead of the vague 「いつもの商品」.
-  if(!line)line=brand?(/おしりふき/.test(raw)?'おしりふき':/液体ミルク|液体/.test(raw)?'液体ミルク':/ミルク/.test(raw)?'粉ミルク':/おむつ|オムツ|パンツ|テープ/.test(raw)?'おむつ':raw):raw;
+ const base=brand?raw.replace(brand.re,'').trim():raw;
+ // 第82回 (Muse R81 P2): the count, weight or volume written in the name (64枚 / 58枚, 800g) is what tells two packs
+ // of the same series apart, so it stays in the label, where it was in the name. It is set aside while the maker,
+ // type and size words are taken out (so 200mL never loses its L to a size), then put back unchanged. Nothing is
+ // added that the name does not say.
+ const amounts=[];
+ const marked=base.replace(/[0-9]{1,4}\s*(?:枚|g|mL|ml)(?=$|[\s・／\/()])/gi,m=>' \u0001'+(amounts.push(m.trim())-1)+'\u0001 ');
+ const tidy=s=>{
+  let t=s.replace(/液体ミルク|粉ミルク/g,' ');
+  if(type)t=t.replace(type,' ');
+  if(sizeWord)t=t.replace(sizeWord,' ');
+  return t.replace(/おむつ|オムツ|粉ミルク/g,' ').replace(/\s+/g,' ').trim();
+ };
+ let line=tidy(marked.replace(/\u0001\d+\u0001/g,' '));
+ if(line)line=tidy(marked).replace(/\u0001(\d+)\u0001/g,(_,i)=>amounts[i]);
+ // Without a series, name the product kind (おむつ・粉ミルク …) instead of the vague 「いつもの商品」, with the count.
+ else{
+  const kind=brand?(/おしりふき/.test(raw)?'おしりふき':/液体ミルク|液体/.test(raw)?'液体ミルク':/ミルク/.test(raw)?'粉ミルク':/おむつ|オムツ|パンツ|テープ/.test(raw)?'おむつ':''):'';
+  line=kind?[kind,...amounts].join(' '):raw;
+ }
  return {raw,brand,line,type,size,cat:item?.cat||''};
 }
 function stock(){try{return Array.isArray(items)?items:[]}catch(e){return []}}
@@ -84,7 +99,18 @@ function initHome(){const pg=$('pg-home');if(pg)pg.innerHTML=homeHTML()}
 function initStock(){
  const pg=$('pg-stock'),search=$('stockSearch');if(!pg||!search)return;
  const h=document.createElement('div');h.className='atk-page-title';h.innerHTML='<h2>ストック</h2><button type="button" data-atk-add aria-label="ストックを追加">＋ ストック追加</button>';pg.prepend(h);
- search.placeholder='ブランド名・商品名で検索';
+ // 第78回 (Muse R77 P3): at large text the full placeholder ran past the box. Its words stay the box's name for screen
+ // readers; the placeholder shortens only while the full one does not fit (the letters are never made smaller).
+ const FULL='ブランド名・商品名で検索',SHORT='商品名で検索';
+ search.setAttribute('aria-label',FULL);
+ const fit=()=>{
+  search.placeholder=FULL;
+  try{const s=getComputedStyle(search),c=document.createElement('canvas').getContext('2d');c.font=s.fontWeight+' '+s.fontSize+' '+s.fontFamily;
+   const inner=search.clientWidth-parseFloat(s.paddingLeft||0)-parseFloat(s.paddingRight||0);
+   if(inner>0&&c.measureText(FULL).width>inner)search.placeholder=SHORT}catch(_){}
+ };
+ fit();
+ try{new ResizeObserver(fit).observe(search)}catch(_){addEventListener('resize',fit)}
  const hint=document.createElement('div');hint.className='atk-stock-hint';hint.textContent='商品をタップして詳細を確認。－／＋で在庫を増減できます。';
  $('catChips')?.insertAdjacentElement('afterend',hint);
 }
@@ -175,7 +201,10 @@ function showDetail(id){
  const x=stock().find(v=>Number(v.id)===Number(id));if(!x)return;
  const d=describe(x),safeId=Number(x.id);
  if(!Number.isSafeInteger(safeId))return;
- const inner='<button class="close" onclick="closeM()">閉じる</button><div class="atk-detail-head" data-atk-detail-id="'+safeId+'">'+brandHtml(d.brand)+'<h2>'+esc(d.line)+'</h2><p>'+esc([d.type,d.size].filter(Boolean).join('・')||x.name)+'</p></div>'+
+ const inner='<button class="close" onclick="closeM()">閉じる</button><div class="atk-detail-head" data-atk-detail-id="'+safeId+'">'+brandHtml(d.brand)+'<h2>'+esc(d.line)+'</h2><p>'+esc([d.type,d.size].filter(Boolean).join('・')||x.name)+'</p>'+
+ // 第82回 (Muse R81 P2): the heading is the short label; the name exactly as it was registered is shown in full under
+ // it, so two packs that differ only in a word the label leaves out can be told apart here too.
+ (d.line!==String(x.name??'')&&[d.type,d.size].some(Boolean)?'<p class="atk-detail-fullname"><span>登録名</span>'+esc(x.name)+'</p>':'')+'</div>'+
  '<div class="atk-detail-qty"><b>'+(x.qtyBasis==='unopened'?'未開封の予備':'現在の在庫')+'</b><span>'+esc(x.qty)+' '+esc(x.unit||'個')+(x.qtyBasis==='unopened'&&x.inUse?'・使用中あり':'')+'</span></div>'+
  '<p class="atk-detail-expiry">'+esc(root.AtokoreDates.label(x.exp)||'期限なし')+'</p>'+
  '<div class="atk-detail-actions"><button onclick="adj('+safeId+',-1);atkShowDetail('+safeId+')">－ 減らす</button><button onclick="adj('+safeId+',1);atkShowDetail('+safeId+')">＋ 増やす</button></div>'+

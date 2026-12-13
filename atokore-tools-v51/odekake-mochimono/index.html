@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- DRAFT (v51 第29回): isolated prototype, not published. Remove noindex and set the canonical URL only
+     with the owner's approval at release. -->
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="data:,">
+<title>赤ちゃんとのお出かけ持ち物チェックリスト｜月齢・年齢別の例から作る（無料）</title>
+<meta name="description" content="赤ちゃん・子どもとのお出かけの持ち物を、月齢・年齢別の例から作ってチェックできます。自分で追加・削除でき、テキストでコピーや印刷も。ログイン不要・無料・送信なし。">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"赤ちゃんとのお出かけ持ち物チェックリスト","applicationCategory":"LifestyleApplication","operatingSystem":"Any","inLanguage":"ja","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"JPY"}}</script>
+<style>
+:root{--ink:#4A3029;--sub:#6B5249;--line:#E9DAD3;--card:#FFFDFB;--accent:#8A5747;--bg:#FAF6F3;--soft:#F3E8E2}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;line-height:1.6}
+main{max-width:600px;margin:0 auto;padding:16px 16px 48px}
+h1{font-size:22px;line-height:1.4;margin:8px 0 4px}
+.lead{font-size:14px;color:var(--sub);margin:0 0 12px}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 14px 16px;margin:14px 0}
+h2{font-size:17px;margin:0 0 8px}
+input[type=text]{flex:1 1 10em;min-width:0;min-height:44px;border:1px solid #D9C6BB;border-radius:10px;padding:8px 10px;font-size:16px;background:#fff;color:var(--ink)}
+button{min-height:44px;min-width:44px;border:0;border-radius:12px;background:var(--accent);color:#fff;font:inherit;font-weight:800;padding:8px 14px}
+button.ghost{background:var(--soft);color:var(--ink)}
+button[aria-pressed="true"]{outline:2px solid var(--accent);outline-offset:-2px;background:#fff;color:var(--ink)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ages{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+label.check{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px}
+label.check input{width:24px;height:24px;flex:none}
+ul.items{list-style:none;padding:0;margin:6px 0}
+ul.items li{display:flex;align-items:center;gap:10px;min-height:48px;border-bottom:1px solid #F0E4DE}
+ul.items label{flex:1;display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px;overflow-wrap:anywhere}
+ul.items input[type=checkbox]{width:24px;height:24px;flex:none}
+ul.items li.done label{color:var(--sub);text-decoration:line-through}
+ul.items button{padding:6px 10px;font-size:13px}
+.example{display:inline-block;font-size:11px;font-weight:800;color:#7a4b3a;background:#F7EEE9;border-radius:6px;padding:0 6px;margin-left:4px;text-decoration:none}
+.note{font-size:12.5px;color:var(--sub);margin:8px 0 0}
+.status{margin:10px 0 0;padding:10px 12px;border-radius:12px;background:#F7EEE9;font-weight:700;min-height:1.6em}
+.status:empty{display:none}
+.status.error{background:#FDECEA;color:#B42318}
+.count{font-weight:800}
+.cta{background:#FFF8F2}
+nav.more a{color:var(--accent);font-weight:700}
+@media print{body{background:#fff}main{max-width:none;padding:0}.no-print,nav,.cta,.lead{display:none!important}section{border:0;padding:0;margin:0 0 12px}ul.items li{min-height:0;padding:4px 0}@page{margin:12mm}}
+/* 第35回: tap targets of 44px. Links in the related-tools list are 44px boxes; a link inside a sentence keeps its place in
+   the line and only its tap area grows (vertical padding does not move the text).
+   第36回: the padding is (44px - 1em) / 2, not a fixed 12px. An inline box is its font's content area plus the padding, and that
+   area is 1em in some fonts (IPA Gothic, as on CI) but 1.25em in others, so a fixed 12px gave 40px with the first. */
+nav.more a{display:inline-block;padding:12px 0;line-height:1.35}
+main p a,main li a{padding:calc((44px - 1em) / 2) 0}
+</style>
+</head>
+<body>
+<main>
+<h1>赤ちゃんとのお出かけ持ち物チェックリスト</h1>
+<p class="lead">月齢・年齢を選ぶと、<b>持ち物の例</b>からリストができます。ご家庭に合わせて足したり消したりして、出かける前にチェックできます。無料・ログイン不要です。入力はこの端末のブラウザにだけ保存し、どこにも送信しません。</p>
+
+<section class="no-print" aria-labelledby="sAge">
+<h2 id="sAge">1. 月齢・年齢を選ぶ</h2>
+<div class="ages" id="ages" role="group" aria-label="月齢・年齢"></div>
+<label class="check"><input type="checkbox" id="long">半日以上・遠出のとき（着替えなどの例を足す）</label>
+<p class="note">選び直すと、例（<span class="example">例</span>の付いた物）だけを入れ替えます。自分で足した物は残ります。</p>
+</section>
+
+<section aria-labelledby="sList">
+<h2 id="sList">2. 持ち物をチェック <span class="count" id="count"></span></h2>
+<ul class="items" id="items"></ul>
+<div class="row no-print"><input type="text" id="newItem" maxlength="40" placeholder="足す物（例：日焼け止め、薬）" aria-label="足す持ち物"><button type="button" id="add">追加</button></div>
+<div class="row no-print" style="margin-top:8px"><button type="button" class="ghost" id="uncheck">チェックを全部外す</button><button type="button" class="ghost" id="copy">テキストでコピー</button><button type="button" class="ghost" id="print">印刷</button></div>
+<p class="status" id="status" role="status" aria-live="polite"></p>
+<p class="note">例は、多くの家庭で持っていく物の一例です。必要な物や量は、行き先・季節・お子さんの体調で変わります。薬やアレルギーへの備えは、かかりつけの医師の説明に従ってください。</p>
+</section>
+
+<section class="no-print" aria-labelledby="sFaq">
+<h2 id="sFaq">よくある質問</h2>
+<p><b>保険証は何を持っていけばいいですか？</b><br>従来の健康保険証は2025年12月1日で有効期限が切れています。医療機関では、マイナ保険証か資格確認書を出します（<a href="https://www.mhlw.go.jp/stf/newpage_50657.html" rel="noopener">厚生労働省「資格確認方法について」</a>）。お住まいの自治体の子どもの医療証も、あわせて確認してください。</p>
+<p><b>入力した内容は送信されますか？</b><br>送信しません。リストとチェックは、この端末のブラウザにだけ保存されます。ブラウザのデータを消すと消えます。</p>
+<p><b>おむつは何枚持っていけばいいですか？</b><br>このページでは枚数の目安は出しません。ふだん1日に使う枚数と外出の時間から考えてください。<a href="../omutsu-nokori/">おむつの残り日数の計算</a>で、家にある量も確かめられます。</p>
+</section>
+
+<section class="cta no-print" aria-labelledby="sApp">
+<h2 id="sApp">いつもの持ち物を、家族と同じリストで</h2>
+<p>アプリ「あとこれ」（公開準備中）では、保育園や外出の「いつものセット」を保存し、足りない物を買い物リストへ入れられます。</p>
+<p class="note">あとこれの基本機能は無料の予定です。</p>
+</section>
+
+<nav class="more no-print" aria-label="関連する無料ツール"><p><a href="../hoikuen-mochimono/">保育園の持ち物リストを作って印刷する</a></p><p><a href="../omutsu-nokori/">おむつの残り日数と注文の目安を計算する</a></p><p><a href="../milk-nokori/">粉ミルクの補充時期と1か月の缶数を計算する</a></p><p><a href="../kyoudai-junbi/">きょうだいの持ち物の数をまとめる</a></p></nav>
+</main>
+<script src="../tools-outing-v51.js"></script>
+<script>
+(function(){
+'use strict';
+const O=window.AtokoreOuting,$=id=>document.getElementById(id);
+const KEY='atokoreToolsOutingV1';
+let s,locked=false;
+try{const raw=localStorage.getItem(KEY);s=raw===null?O.rebuild(null,null,false):JSON.parse(raw);if(!O.valid(s))throw Error('invalid')}
+catch(_){s=O.rebuild(null,null,false);locked=true}
+function say(text,err){const el=$('status');el.textContent=text;el.classList.toggle('error',!!err)}
+function save(){if(locked)return;try{localStorage.setItem(KEY,JSON.stringify(s))}catch(_){say('この端末に保存できませんでした。',true)}}
+function button(text,cls,on){const b=document.createElement('button');b.type='button';if(cls)b.className=cls;b.textContent=text;b.addEventListener('click',on);return b}
+function paint(){
+ const ages=$('ages');ages.replaceChildren();
+ for(const [k,label] of Object.entries(O.AGES)){const b=button(label,'ghost',()=>{s=O.rebuild(s,k,s.long);save();paint()});b.setAttribute('aria-pressed',String(s.age===k));ages.append(b)}
+ $('long').checked=s.long;
+ const ul=$('items');ul.replaceChildren();
+ s.rows.forEach((r,i)=>{
+  const li=document.createElement('li'),lab=document.createElement('label'),cb=document.createElement('input'),nm=document.createElement('span');
+  cb.type='checkbox';cb.checked=r.done;cb.addEventListener('change',()=>{s.rows[i].done=cb.checked;save();paint()});
+  nm.textContent=r.n;lab.append(cb,nm);
+  if(r.ex){const e=document.createElement('span');e.className='example';e.textContent='例';lab.append(e)}
+  const del=button('削除','ghost no-print',()=>{s.rows.splice(i,1);save();paint()});del.setAttribute('aria-label',r.n+'を削除');
+  li.className=r.done?'done':'';li.append(lab,del);ul.append(li);
+ });
+ if(!s.rows.length){const li=document.createElement('li');li.textContent='上で月齢・年齢を選ぶか、持ち物を追加してください。';ul.append(li)}
+ const done=s.rows.filter(r=>r.done).length;$('count').textContent=s.rows.length?done+'/'+s.rows.length:'';
+ if(locked)say('保存されたリストを読めないため、この画面での変更は保存しません。',true);
+}
+$('long').addEventListener('change',()=>{s=O.rebuild(s,s.age,$('long').checked);save();paint()});
+$('add').addEventListener('click',()=>{
+ const r=O.addRows(s,$('newItem').value);
+ if(!$('newItem').value.trim())return say('足す物を入れてください。',true);
+ s=r.state;if(r.added){$('newItem').value='';save();paint()}
+ say(r.full?'入れられるのは'+O.MAX_ROWS+'件までです。':r.duplicate.length?'「'+r.duplicate.join('」「')+'」はもう入っています。':r.added+'件追加しました。',r.full);
+});
+$('newItem').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('add').click()}});
+$('uncheck').addEventListener('click',()=>{s.rows.forEach(r=>{r.done=false});save();paint();say('チェックを外しました。')});
+$('print').addEventListener('click',()=>window.print());
+$('copy').addEventListener('click',async()=>{
+ const text=O.toText(s);if(!s.rows.length)return say('先に持ち物を入れてください。',true);
+ try{await navigator.clipboard.writeText(text);say('コピーしました。メモやメッセージに貼り付けられます。')}
+ catch(_){say('コピーできませんでした。リストを長押しして選んでください。',true)}
+});
+paint();
+})();
+</script>
+</body>
+</html>

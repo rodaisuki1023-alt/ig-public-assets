@@ -26,6 +26,16 @@ const doc=typeof document!=='undefined'?document:null;
 const $=id=>doc?doc.getElementById(id):null;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let picked=[],mins={},busy=false;
+// 第61回 P3: what was picked and typed before the review screen survives a reload (Muse: input lost on reload). It is
+// kept in this device's own onboarding record (never sent, never shared) and only after the person acts; it is
+// cleared when the products are saved, moved to the shopping list or the guide is closed.
+function remember(){writeState({draft:picked.length?{picked:picked.slice(),mins:Object.fromEntries(picked.filter(n=>mins[n]!=null&&String(mins[n])!=='').map(n=>[n,String(mins[n]).slice(0,4)]))}:null})}
+function restoreDraft(){
+ const d=readState().draft;if(!d||!Array.isArray(d.picked))return;
+ const can=new Set(available().map(c=>c[0]));
+ picked=d.picked.filter(n=>typeof n==='string'&&can.has(n)).slice(0,MAX);
+ mins={};for(const n of picked){const v=d.mins?.[n];if(typeof v==='string'||typeof v==='number')mins[n]=String(v).slice(0,4)}
+}
 
 function readState(){try{const v=JSON.parse(root.localStorage.getItem(KEY)||'null');return v&&typeof v==='object'?v:{}}catch(e){return {}}}
 function writeState(patch){const next={...readState(),...patch,v:1};try{root.localStorage.setItem(KEY,JSON.stringify(next))}catch(e){}return next}
@@ -108,14 +118,14 @@ function go(){
   // The review screen lets the person switch the destination to the shopping list.
   // Products saved there are not stock: no reorder line is applied and the first-run
   // stock setup is not recorded as done (same rule as the guided baby/food route).
-  if(destination!=='stock'){picked=[];mins={};return}
+  if(destination!=='stock'){picked=[];mins={};remember();return}
   saved.forEach((line,i)=>{
    const id=byLine[i],it=id==null?null:list('items').find(x=>String(x.id)===String(id));
    if(it&&Object.prototype.hasOwnProperty.call(lines,line.name)&&it.minQty==null)it.minQty=lines[line.name];
   });
   if(Object.keys(lines).length&&typeof root.save==='function'&&root.save()===false)throw Error('reorder lines not saved');
   writeState({startedAt:readState().startedAt||new Date().toISOString(),lastSavedAt:new Date().toISOString(),chosen:chosen.length,reorderLines:Object.keys(lines).length});
-  picked=[];mins={};
+  picked=[];mins={};remember();
  }});
 }
 function onClick(event){
@@ -133,7 +143,7 @@ function onClick(event){
    // destination to the shopping list must not be reported as stock onboarding.
    if(destination!=='stock'||!Array.isArray(lines)||!lines.length)return;
    writeState({startedAt:readState().startedAt||new Date().toISOString(),lastSavedAt:new Date().toISOString(),chosen:lines.length,guided:kind});
-   picked=[];mins={};
+   picked=[];mins={};remember();
   }});
   if(!opened){error('追加予定の商品がある場合は先に保存・取り消ししてください。その後もう一度お試しください。');return}
   writeState({startedAt:readState().startedAt||new Date().toISOString()});
@@ -144,7 +154,7 @@ function onClick(event){
   if(picked.includes(name))picked=picked.filter(n=>n!==name);
   else if(picked.length>=MAX){error('最初は'+MAX+'つまでです。ほかの商品はあとから追加できます');return}
   else picked.push(name);
-  writeState({startedAt:readState().startedAt||new Date().toISOString()});
+  writeState({startedAt:readState().startedAt||new Date().toISOString()});remember();
   error('');paint();
   doc.querySelector('[data-ob-pick="'+CSS.escape(name)+'"]')?.focus();
   return;
@@ -152,12 +162,15 @@ function onClick(event){
  if(t.hasAttribute('data-ob-go'))return go();
  if(t.hasAttribute('data-ob-later')){
   const s=readState(),now=new Date().toISOString();
-  writeState(s.lastSavedAt?{doneAt:now,tipSeenAt:now}:{dismissedAt:now});picked=[];mins={};paint();return;
+  writeState(s.lastSavedAt?{doneAt:now,tipSeenAt:now}:{dismissedAt:now});
+  picked=[];mins={};remember();paint();
+  if(!s.lastSavedAt)root.atkOpenAdd?.('stock');
+  return;
  }
  if(t.hasAttribute('data-ob-tip-ok')){writeState({tipSeenAt:new Date().toISOString()});paint();return}
  if(t.hasAttribute('data-ob-share')){writeState({tipSeenAt:new Date().toISOString()});paint();root.AtokoreHousehold?.open?.();}
 }
-function onInput(event){const t=event.target;if(t?.hasAttribute?.('data-ob-min'))mins[t.getAttribute('data-ob-min')]=t.value}
+function onInput(event){const t=event.target;if(t?.hasAttribute?.('data-ob-min')){mins[t.getAttribute('data-ob-min')]=t.value;remember()}}
 
 const api=Object.freeze({CHOICES,GUIDES,MAX,entries,reorderLine,eligible,available,state:readState});
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
@@ -167,6 +180,7 @@ if(doc&&typeof window!=='undefined'){
  doc.addEventListener('input',onInput);
  const base=root.renderHome;
  if(typeof base==='function')root.renderHome=function(...args){const r=base.apply(this,args);try{paint()}catch(e){console.error('あとこれ: はじめの案内',e)}return r};
+ try{if(eligible())restoreDraft()}catch(e){console.error('あとこれ: はじめの案内（下書き）',e)}
  paint();
 }
 })(typeof globalThis!=='undefined'?globalThis:this);

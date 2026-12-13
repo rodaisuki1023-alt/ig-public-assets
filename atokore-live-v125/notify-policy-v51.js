@@ -22,7 +22,7 @@ function nextMorning(ms,o){const d=new Date(ms+o.tzOffsetMinutes*60000);if(d.get
 function plan({events=[],sent=[],prefs={},now,options={},isCurrent=null}={}){
  const o={...DEFAULTS,...options},out={send:[],defer:[],drop:[]};
  if(!Number.isFinite(now))throw Error('now required');
- const seen=new Set(sent.map(s=>s&&s.id)),byRecipient=new Map();
+ const seen=new Set(sent.flatMap(s=>Array.isArray(s?.ids)?s.ids:[s?.id])),byRecipient=new Map();
  for(const e of events){
   if(!e||typeof e.id!=='string'||!e.id||typeof e.recipientId!=='string'||!KINDS.has(e.kind)){out.drop.push({id:e?.id??null,reason:'invalid'});continue}
   if(seen.has(e.id)){out.drop.push({id:e.id,reason:'duplicate'});continue}

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="data:,">
+<title>明日の保育園準備（需要検証の模擬画面）</title>
+<link rel="stylesheet" href="../validation-v51.css">
+</head>
+<body>
+<main>
+<p class="mock" role="note">需要検証のための模擬画面です。通知・購入・外部への送信はしません。入力はこの端末の中だけに保存します。</p>
+<h1>明日の保育園準備</h1>
+<p class="note">前の日の夜に開くと、次の登園日の持ち物・在庫の確認・買い物候補を1画面にまとめて表示します（有料機能の候補です。今は無料の検証用です）。</p>
+
+<section aria-labelledby="sSum">
+<h2 id="sSum"><span id="sumDate">次の登園日</span>の準備</h2>
+<div class="row"><label for="target" class="note">見る日</label><input type="date" id="target"><button type="button" class="ghost" id="toNext">次の登園日</button></div>
+<div id="sum"></div>
+<p class="status" id="msg" role="status" aria-live="polite"></p>
+</section>
+
+<section aria-labelledby="sBuy">
+<h2 id="sBuy">買い物候補（模擬）</h2>
+<ul class="items" id="buyList"></ul>
+<p class="note">「買い物候補に入れる」を押した物だけが入ります。自動では入りません。在庫も減りません。</p>
+</section>
+
+<section aria-labelledby="sStock">
+<h2 id="sStock">在庫とつなぐ物</h2>
+<div class="scroll"><table class="edit"><thead><tr><th>名前</th><th>今ある数</th><th>単位</th><th>園で1日に使う数</th><th></th></tr></thead><tbody id="stockRows"></tbody></table></div>
+<div class="row" style="margin-top:6px"><input type="text" id="stockName" maxlength="40" placeholder="持ち物と同じ名前（例：おむつ）" aria-label="在庫とつなぐ物の名前"><button type="button" id="stockAdd">追加</button></div>
+<p class="note">持ち物と同じ名前の物は、明日使う数と今ある数を比べます。数が分からない物は「確認」と表示します。</p>
+</section>
+
+<section aria-labelledby="sSetup">
+<h2 id="sSetup">持ち物の設定</h2>
+<div class="row"><button type="button" class="ghost" id="fromTool">持ち物リストのツールから読み込む</button><button type="button" class="ghost" id="sample">例で試す</button></div>
+<p class="note" id="setupInfo"></p>
+<div class="row" style="margin-top:8px"><input type="date" id="offDate" aria-label="休みの日"><button type="button" class="ghost" id="offAdd">休みの日を追加</button></div>
+<ul class="items" id="offList"></ul>
+<p class="note">休みの日は、次の登園日から外します。</p>
+</section>
+<nav><p><a href="../">記録と質問のページへ</a>　<a href="../hoju/">補充のお知らせ（模擬）</a></p></nav>
+</main>
+<script src="../../atokore-live-v125/family-prep-v51.js"></script>
+<script src="../../atokore-tools-v51/tools-list-v51.js"></script>
+<script src="../validation-core-v51.js"></script>
+<script src="../validation-store-v51.js"></script>
+<script>
+(function(){
+'use strict';
+const S=window.AtokoreValidationStore,V=window.AtokoreValidation,L=window.AtokoreDaycareList,core=window.AtokorePrepProposal,$=id=>document.getElementById(id);
+const rec=S.get();
+const say=(t,err)=>{$('msg').textContent=t;$('msg').classList.toggle('error',!!err)};
+if(S.locked())say('保存された記録を読めないため、この画面での変更は保存しません。',true);
+S.opened('junbi');
+const uid=p=>p+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,6);
+function sample(){
+ const a='c1',b='c2',daily=['着替え（上下・肌着）','タオル','連絡帳','おしりふき'],next=L.nextSchoolDay(S.today());
+ const week=(extra)=>Object.fromEntries([1,2,3,4,5].map(d=>[d,[...daily,...extra(d)].map(name=>({name}))]));
+ return {children:[{id:a,name:'上の子'},{id:b,name:'下の子'}],
+  week:{[a]:week(d=>d===1?['お昼寝布団のカバー']:[]),[b]:week(()=>['おむつ'])},
+  events:{[a]:{[next]:{label:'プール',rows:[{name:'水着'},{name:'プール用タオル'}]}},[b]:{}},
+  stocks:[{id:'s1',name:'おむつ',unit:'枚',qty:3,perDay:5},{id:'s2',name:'おしりふき',unit:'パック',qty:0,perDay:1}],buys:[],off:[],done:{},source:'例'};
+}
+// Reads the free list tool's record on this phone (read-only; the tool's record is never changed).
+function fromTool(){
+ let m;try{m=JSON.parse(localStorage.getItem('atokoreToolsDaycareV2')||'null')}catch(_){m=null}
+ if(!m||!Array.isArray(m.children)||!m.children.length)return null;
+ const week={},events={};
+ for(const c of m.children){week[c.id]={};events[c.id]={};
+  // 第38回: a child with Saturday care (sat:true) also has Saturday (毎日 + 土); others Mon-Fri as before.
+  for(const d of L.schoolDays({saturday:c.sat===true}))week[c.id][d]=[...(c.daily||[]),...((c.byDay||{})[d]||[])].map(r=>({name:String(r.n).slice(0,40)})).slice(0,30)}
+ for(const e of m.events||[])for(const k of e.kids||[])if(events[k]&&V.isDay(e.date))events[k][e.date]={label:String(e.label).slice(0,40),rows:(e.rows||[]).map(r=>({name:String(r.n).slice(0,40)})).slice(0,30)};
+ return {children:m.children.map(c=>({id:String(c.id),name:String(c.name).slice(0,20)})),week,events,saturday:m.children.some(c=>c.sat===true),stocks:[],buys:[],off:[],done:{},source:'持ち物リストのツール'};
+}
+let model=rec.junbi;
+function persist(){rec.junbi=model;S.save()}
+function target(){const v=$('target').value;return V.isDay(v)?v:L.nextSchoolDay(S.today(),model?.off||[],{saturday:model?.saturday===true})}
+const md=d=>L.md(d)+'（'+L.DAYS[new Date(d+'T00:00:00Z').getUTCDay()]+'）';
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function btn(text,cls,on){const b=el('button',text,cls);b.type='button';b.addEventListener('click',on);return b}
+function paint(){
+ const sum=$('sum');sum.replaceChildren();
+ if(!model){$('sumDate').textContent='次の登園日';sum.append(el('p','まず下の「持ち物の設定」で、持ち物リストのツールから読み込むか、例で試してください。','note'));paintSetup();return}
+ const date=target();$('target').value=date;$('sumDate').textContent=md(date);
+ let s;try{s=V.prepSummary(core,model,date)}catch(e){sum.append(el('p','持ち物の設定を読めませんでした（'+e.message+'）。','note'));return}
+ const done=new Set(model.done?.[date]||[]);
+ sum.append(el('h3','持ち物'));
+ for(const c of s.children){
+  if(s.children.length>1)sum.append(el('h3',c.name+(c.event?'　＋'+c.event:'')));
+  const ul=el('ul',null,'items');
+  for(const r of c.rows){const li=el('li'),cb=document.createElement('input');cb.type='checkbox';cb.checked=done.has(r.instanceId);cb.setAttribute('aria-label',r.name+'を準備済みにする');
+   cb.addEventListener('change',()=>{const l=new Set(model.done?.[date]||[]);cb.checked?l.add(r.instanceId):l.delete(r.instanceId);model.done={[date]:[...l]};persist()});
+   li.append(cb,el('span',r.name,'name'));if(r.stock)li.append(el('span','在庫','tag'));ul.append(li)}
+  if(!c.rows.length)ul.append(el('li','この日の持ち物はありません'));
+  sum.append(ul);
+ }
+ sum.append(el('h3','在庫の確認'));
+ if(!s.stock.length)sum.append(el('p','在庫とつないだ物はありません。','note'));
+ for(const i of s.stock){
+  const card=el('div',null,'card'+(i.status==='shortage'?' notify':''));
+  const label={enough:'足りています',queued:'買い物候補に入っています',shortage:'足りません',review_existing:'買い物候補に同じ名前の物があります。確認してください'}[i.status]||'確認してください';
+  card.append(el('div',i.name+'：明日 '+i.required+i.unit+' 使う予定／今 '+i.available+i.unit,'name'),el('span',label,'tag'+(i.status==='shortage'?' warn':'')));
+  if(i.status==='shortage'&&i.add>0)card.append(document.createElement('br'),btn(i.add+i.unit+'を買い物候補に入れる','',()=>{model.buys.push({stockId:i.stockId,name:i.name,unit:i.unit,qty:i.add});S.day().added=(S.day().added|0)+1;persist();say(i.name+'を買い物候補に入れました（模擬）。');paint()}));
+  sum.append(card);
+ }
+ if(s.unresolved)sum.append(el('p','今ある数が分からない物が'+s.unresolved+'件あります。下の「在庫とつなぐ物」で数を入れると確認できます。','note'));
+ paintBuys();paintSetup();
+}
+function paintBuys(){
+ const ul=$('buyList');ul.replaceChildren();
+ (model?.buys||[]).forEach((b,i)=>{const li=el('li');li.append(el('span',b.name+' '+b.qty+b.unit,'name'),btn('外す','ghost',()=>{model.buys.splice(i,1);persist();paint()}));ul.append(li)});
+ if(!model?.buys?.length)ul.append(el('li','まだありません'));
+}
+function paintSetup(){
+ $('setupInfo').textContent=model?'今の設定：'+model.source+'（子ども'+model.children.length+'人）':'';
+ const tb=$('stockRows');tb.replaceChildren();
+ (model?.stocks||[]).forEach((s,i)=>{const tr=el('tr');
+  const cell=(key,type,w)=>{const td=el('td');td.dataset.label=w;const inp=document.createElement('input');inp.type=type;inp.value=s[key]??'';inp.setAttribute('aria-label',s.name+'の'+w);if(type==='number'){inp.inputMode='numeric';inp.min='0'}
+   inp.addEventListener('change',()=>{if(type==='number'){const v=inp.value===''?null:Number(inp.value);s[key]=Number.isSafeInteger(v)&&v>=0?v:null}else s[key]=inp.value.trim().slice(0,10)||'個';persist();paint()});td.append(inp);return td};
+  const nm=el('td',s.name,'nm');tr.append(nm,cell('qty','number','今ある数'),cell('unit','text','単位'),cell('perDay','number','園で1日に使う数'));
+  const td=el('td',null,'act');td.append(btn('削除','ghost',()=>{model.stocks.splice(i,1);persist();paint()}));tr.append(td);tb.append(tr)});
+ const ol=$('offList');ol.replaceChildren();
+ (model?.off||[]).forEach((d,i)=>{const li=el('li');li.append(el('span',md(d),'name'),btn('外す','ghost',()=>{model.off.splice(i,1);persist();paint()}));ol.append(li)});
+}
+$('sample').addEventListener('click',()=>{model=sample();persist();$('target').value='';say('例を入れました。');paint()});
+$('fromTool').addEventListener('click',()=>{const m=fromTool();if(!m)return say('この端末に、持ち物リストのツールの保存がありません。',true);model=m;persist();$('target').value='';say('持ち物リストのツールから読み込みました（ツールの保存は変えていません）。');paint()});
+$('stockAdd').addEventListener('click',()=>{if(!model)return say('先に持ち物を設定してください。',true);const n=$('stockName').value.trim().slice(0,40);if(!n)return;
+ if(model.stocks.some(s=>s.name===n))return say('「'+n+'」はもう入っています。',true);model.stocks.push({id:uid('s'),name:n,unit:'個',qty:null,perDay:1});$('stockName').value='';persist();paint()});
+$('offAdd').addEventListener('click',()=>{const d=$('offDate').value;if(!model||!V.isDay(d))return;if(!model.off.includes(d))model.off.push(d);persist();$('target').value='';paint()});
+$('target').addEventListener('change',paint);$('toNext').addEventListener('click',()=>{$('target').value='';paint()});
+paint();
+})();
+</script>
+</body>
+</html>

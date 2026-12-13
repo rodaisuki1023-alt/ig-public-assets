@@ -52,14 +52,28 @@
   ];
 
   function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-  function load(){try{const a=JSON.parse(localStorage.getItem(KEY)||'[]');return Array.isArray(a)?a:[]}catch(e){return []}}
-  function store(a){try{localStorage.setItem(KEY,JSON.stringify(a.slice(0,MAX)))}catch(e){}}
+  function load(){
+    const journal=window.AtokoreJournal;
+    if(journal?.history)return journal.history();
+    // Legacy-only embeds do not load the journal or the safety module.
+    if(window.AtokoreDataSafety)return [];
+    try{const a=JSON.parse(localStorage.getItem(KEY)||'[]');return Array.isArray(a)?a:[]}catch(e){return []}
+  }
+  async function change(entry){
+    const journal=window.AtokoreJournal;
+    if(journal?.changeHistory)return journal.changeHistory(entry);
+    if(window.AtokoreDataSafety){
+      window.AtokoreDataSafety.notify('操作履歴を保存できません。画面を開き直してください。','error');
+      return false;
+    }
+    try{localStorage.setItem(KEY,JSON.stringify(entry?[entry,...load()].slice(0,MAX):[]));return true}catch(e){return false}
+  }
   // W2: entries name the products they touched (refs: {id, kind, name, unit}) and the change without
   // repeating the name, so the history can open the product and read "who: product + verb / change".
   function add(title,detail,type='other',icon='✎',extra){
-    const a=load(),refs=Array.isArray(extra?.refs)?extra.refs.slice(0,20).map(r=>({id:r.id,kind:r.kind==='buy'?'buy':'item',name:String(r.name||''),unit:String(r.unit||'')})):undefined;
-    a.unshift({id:Date.now()+Math.random(),ts:Date.now(),title,detail,type,icon,...(refs?{refs}:{}),...(extra?.change!=null?{change:String(extra.change)}:{})});
-    store(a);renderHome();
+    const refs=Array.isArray(extra?.refs)?extra.refs.slice(0,20).map(r=>({id:r.id,kind:r.kind==='buy'?'buy':'item',name:String(r.name||''),unit:String(r.unit||'')})):undefined;
+    return change({id:Date.now()+Math.random(),ts:Date.now(),title,detail,type,icon,...(refs?{refs}:{}),...(extra?.change!=null?{change:String(extra.change)}:{})})
+      .then(saved=>{if(saved)renderHome();return saved});
   }
   function fmt(ts){
     const d=Date.now()-ts,m=Math.floor(d/60000);
@@ -157,8 +171,11 @@
   window.openAtokoreHistory=()=>{ensureUI();openM(modalHtml())};
   window.AtokoreHistory=Object.freeze({recent:()=>load().map(h=>({...h})),add});
   window.setAtokoreHistoryTab=t=>{tab=t==='app'?'app':'activity';openM(modalHtml())};
-  window.clearAtokoreHistory=()=>{window.AtokoreConfirm.ask('操作履歴をすべて消去しますか？','この端末の更新履歴を消去します。在庫・買い物リストは変わりません。','消去する').then(ok=>{if(!ok)return;store([]);renderHome();openM(modalHtml())})};
+  window.clearAtokoreHistory=()=>{window.AtokoreConfirm.ask('操作履歴をすべて消去しますか？','この端末の更新履歴を消去します。在庫・買い物リストは変わりません。','消去する').then(async ok=>{if(!ok||!await change(null))return;renderHome();openM(modalHtml())})};
 
+  window.AtokoreJournal?.onHistory?.(()=>{
+    renderHome();
+  });
   ensureUI();renderHome();wrapAll();
   const baseRender=window.render;
   if(typeof baseRender==='function'&&!baseRender.__atokoreHistoryRender){const r=function(...args){const out=baseRender.apply(this,args);ensureUI();renderHome();return out};r.__atokoreHistoryRender=true;window.render=r}
