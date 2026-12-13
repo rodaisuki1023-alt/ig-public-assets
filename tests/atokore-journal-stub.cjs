@@ -44,6 +44,8 @@ function journalStub(w, initial, { undo = null, fail = null } = {}) {
     // 第78回: the real journal judges the copy before the confirmation (undoCheck) and again in the commit. The stub's
     // copies are its own (history captured) or an imported older copy (history kept); the IndexedDB judgement itself
     // is checked in the browser (tests/e2e-v19/r78-legacy-undo.spec.cjs).
+    // 第79回: the undo-copy rule of this round, as the real journal declares it (data-safety refuses an undo without it).
+    undoRule: 79,
     undoCheck: async () => {
       if (!db.undo) return { ok: false, code: 'no-undo' };
       const basis = Array.isArray(db.undo.historyV68) ? 'snapshot' : 'keep';

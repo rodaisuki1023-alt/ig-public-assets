@@ -49,6 +49,7 @@ test('ambiguous recovery exports exact originals through a native download and r
     const button = page.getByRole('button', { name: label, exact: true });
     await expect(button).toBeVisible();
     await page.screenshot({ path: info.outputPath('recovery-sheet.png') });
+    await expect(button).not.toHaveAttribute('aria-busy', 'true');
     const [file] = await Promise.all([page.waitForEvent('download'), button.click()]);
     expect(file.suggestedFilename()).toMatch(/^atokore-recovery-\d{8}\.json$/);
     const filename = info.outputPath(file.suggestedFilename());
@@ -56,8 +57,11 @@ test('ambiguous recovery exports exact originals through a native download and r
     expect(JSON.parse(await fs.readFile(filename, 'utf8'))).toEqual({
       app: 'atokore-journal-recovery', format: 1,
       entries: Object.entries(previous).map(([key, raw]) => ({ key, raw })),
+      // 第79回 (R79-3): the store is not open here, so the file says the authoritative part is missing, and so does the screen.
+      journalMissing: { reason: 'not-open' },
     });
     await expect(page.getByRole('status').filter({ hasText: '復旧調査用ファイルを作成しました' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: '確定済みの最新の内容は入っていません' })).toBeVisible();
     expect(await readOriginals(page)).toEqual(previous);
     const healthy = await safe.newPage();
     await setup(healthy, { [KEY]: state }, true);

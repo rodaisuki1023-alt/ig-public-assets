@@ -198,7 +198,9 @@ const J=()=>root.AtokoreJournal;
 const NOT_CHANGED='（何も変更していません。以前の「復元前に戻す」の控えもそのままです）';
 const UNDO_UNPROVEN={
  'undo-unverified':'この控えが、どの復元の前の状態なのかを確認できないため、',
- 'undo-superseded':'この控えを作った復元のあとに、古い版の画面などで全体の置き換えが行われたため、',
+ 'undo-superseded':'この控えを作った復元のあとに、家族共有の同期や古い版の画面などで全体の置き換えが行われたため、',
+ 'undo-older-write':'この控えを作った復元のあとに、古い版の画面で保存された変更があり、全体の置き換えかどうかを確かめられないため、',
+ 'undo-app-mixed':'アプリの更新の途中で、画面の部品の版がそろっていないため（再読み込みすると直ります）、',
  'undo-conflict':'古い版の画面で別の「復元前の控え」が作られ、どちらに戻すべきか決められないため、',
  'history-unproven':'この控えに対応する操作履歴を確認できないため、'};
 const UNDO_RECOVERY_HINT='今のデータ・操作履歴・写真もそのままです。必要なときは「データのバックアップ」の「復旧調査用データを保存」で、今のデータと控えをこの端末に保存できます。';
@@ -495,12 +497,22 @@ async function applyRestore(parsed,ifRev,{acceptIncompletePhotos=false}={}){
  return true;
 }
 
+// 第79回 (統括 R79-4): offline, the worker may serve an older cached copy of a script next to this one (its fallback
+// ignores ?v=). The rule that proves an undo copy lives in the journal; an older journal (without this round's rule)
+// cannot prove what this round refuses, so no undo is offered or run until both parts are of this round.
+const UNDO_RULE=79;
+async function checkUndo(){
+ const j=J();if(!j?.undoCheck)return null;
+ const check=await j.undoCheck();
+ if(j.undoRule!==UNDO_RULE&&check&&check.code!=='no-undo')return {ok:false,code:'undo-app-mixed'};
+ return check;
+}
 async function undoRestore(event){
  if(!restoreAllowed())return;
  const j=J();let check=null,ifRev=null;
  // 第78回: the copy is judged (which restore it belongs to, which history goes with it) before anything is asked,
  // and the same judgement is repeated inside the commit (undoWhole), so a copy that changes meanwhile is refused.
- try{ifRev=await j.wholeRev();check=await j.undoCheck()}catch(e){banner(refusalMessage(e,'復元前に戻す操作'),'error');return}
+ try{ifRev=await j.wholeRev();check=await checkUndo()}catch(e){banner(refusalMessage(e,'復元前に戻す操作'),'error');return}
  if(!check?.ok||!valid(check.data)){banner(refusalMessage(check?.ok?{code:'no-undo'}:check||{code:'no-undo'},'復元前に戻す操作'),'error');return}
  const when=check.at?new Date(check.at).toLocaleString('ja-JP'):'記録なし';
  const history=check.basis!=='keep'?'操作履歴も、退避した時点の内容（'+check.historyCount+'件）に戻ります。'
@@ -533,7 +545,9 @@ async function migrateLegacyUndo(){
  try{
   const imported=await j.importUndo({opId:'legacy',at:Number(old.at)||null,data:old.data,photos:'legacy',legacy:true});
   const meta=await j.readWholeMeta();
-  if(imported||(meta.undo&&meta.undo.opId==='legacy'&&JSON.stringify(meta.undo.data)===JSON.stringify(old.data)))store.removeItem(BEFORE_RESTORE);
+  // 第79回 (R79-4): an older screen may write a newer copy while this one is imported; only the copy that was read
+  // and imported is removed. A newer one stays where it is (and judgeUndo refuses an undo it cannot tell apart).
+  if((imported||(meta.undo&&meta.undo.opId==='legacy'&&JSON.stringify(meta.undo.data)===JSON.stringify(old.data)))&&store.getItem(BEFORE_RESTORE)===raw)store.removeItem(BEFORE_RESTORE);
  }catch(e){root.console?.error?.('あとこれ: 以前の控えの移行',e)}
 }
 // Start: finish a restore that was cut after its commit, drop staged photos of restores that never committed,
@@ -561,7 +575,7 @@ function el(tag,props,children){
 // without interpreting whether a legacy operation was already applied.
 // 第78回: also the older version's undo copy (localStorage) and, when given, the journal's committed state, undo copy,
 // unfinished post record and history record, read in one transaction (AtokoreJournal.recoveryDump).
-function recoverySnapshot(store,journal){
+function recoverySnapshot(store,journal,extra){
  if(!store)throw Error('保存領域を読み出せません');
  const allowed=k=>typeof k==='string'&&(k===KEY||k===HISTORY||k===HISTORY+':gen'||k===KEY+':jsum'||k===KEY+':journal-seed-v51'||k===KEY+'OldTabWrite'||k===BEFORE_RESTORE||k.startsWith(KEY+':wal:'));
  const read=()=>{
@@ -570,7 +584,68 @@ function recoverySnapshot(store,journal){
  };
  const entries=read();
  if(!entries.length||JSON.stringify(entries)!==JSON.stringify(read()))throw Error('保存内容を確認できません。ほかの画面を閉じてから再試行してください。');
- return {app:'atokore-journal-recovery',format:1,entries,...(J()?.historyRecovery?.()?{history:J().historyRecovery()}: {}),...(journal?{journal}:{})};
+ return {app:'atokore-journal-recovery',format:1,entries,...(J()?.historyRecovery?.()?{history:J().historyRecovery()}: {}),...(journal?{journal}:{}),...(extra||{})};
+}
+// 第79回 (統括 R79-3): the journal part of a recovery file (the authoritative committed state, the undo copy, an
+// unfinished restore, the history record). It is read when the sheet opens and read again whenever this or another
+// tab changes the store, so a tap still writes the file at once (Safari keeps a download only inside the tap) without
+// an old copy:
+//  - while a read is running nothing is written; the person is asked to tap again;
+//  - when it cannot be read (no store, a read error, a read that does not finish), the file and the screen say the
+//    authoritative part is missing: it is never written as if it were the latest state;
+//  - after the download the store is read once more; when it changed in between, the screen says this file is not
+//    the latest and asks for another save (the next tap uses what was just read).
+const RECOVERY_READ_LIMIT_MS=4000;
+const RECOVERY_DONE='復旧調査用ファイルを作成しました。「ファイル」で保存を確認してください。';
+const RECOVERY_FAILED='復旧調査用データを保存できませんでした。元のデータは変更していません。';
+let recoverySheet=0;
+function recoveryReader(alive){
+ const r={state:'reading',dump:null,readAt:null,reason:null,seq:0,buttons:[]};
+ const busy=()=>{for(const b of r.buttons)if(r.state==='reading')b.setAttribute('aria-busy','true');else b.removeAttribute('aria-busy')};
+ r.read=()=>{
+  const seq=++r.seq,j=J();
+  if(typeof j?.recoveryDump!=='function'){r.state='missing';r.reason='no-journal';r.dump=null;busy();return Promise.resolve()}
+  r.state='reading';busy();
+  const late=setTimeout(()=>{if(seq===r.seq&&r.state==='reading'){r.state='missing';r.reason='unfinished';r.dump=null;busy()}},RECOVERY_READ_LIMIT_MS);
+  return Promise.resolve().then(()=>j.recoveryDump()).then(d=>{
+   if(seq!==r.seq)return;clearTimeout(late);
+   if(!d){r.state='missing';r.reason='not-open';r.dump=null}else{r.state='ready';r.dump=d;r.readAt=Date.now();r.reason=null}
+   busy();
+  },e=>{
+   if(seq!==r.seq)return;clearTimeout(late);
+   r.state='missing';r.reason='read-failed';r.dump=null;busy();
+   try{root.console?.error?.('あとこれ: 復旧調査用データの読み出し',e)}catch(_){}
+  });
+ };
+ const offs=[];
+ const changed=e=>{if(e?.leader)return;if(!alive()){offs.splice(0).forEach(f=>{try{f()}catch(_){}});return}void r.read()};
+ try{const j=J();if(j?.onChange)offs.push(j.onChange(changed));if(j?.onHistory)offs.push(j.onHistory(changed))}catch(_){}
+ void r.read();
+ return r;
+}
+// One tap on a 復旧調査用データを保存 button: writes the file within the tap, then says honestly what it holds.
+function saveRecovery(r,status){
+ const j=J();
+ // This tab already knows a newer committed revision than the copy read: read again, write nothing.
+ if(r.state==='ready'&&Number.isSafeInteger(j?.committedRev?.())&&Number.isSafeInteger(r.dump?.rev)&&r.dump.rev<j.committedRev())void r.read();
+ if(r.state==='reading'){status.textContent='最新の保存内容を読み込んでいます。少し待ってから、もう一度押してください。元のデータは変更していません。';return}
+ const ready=r.state==='ready',used=ready?JSON.stringify(r.dump):null,at=new Date();
+ try{
+  const extra=ready?{journalReadAt:new Date(r.readAt).toISOString()}:{journalMissing:{reason:r.reason||'unknown'}};
+  download(JSON.stringify(recoverySnapshot(storage(),ready?r.dump:null,extra),null,1),'atokore-recovery-'+at.toISOString().slice(0,10).replace(/-/g,'')+'.json','application/json');
+ }catch(e){status.textContent=RECOVERY_FAILED;return}
+ if(!ready){
+  status.textContent=RECOVERY_DONE+'ただし、この端末の保存領域（IndexedDB）を読み出せなかったため、確定済みの最新の内容は入っていません（画面側の保存記録だけです）。';
+  void r.read();return;
+ }
+ status.textContent='作成したファイルが最新か確認しています…';
+ const seq=r.seq;
+ Promise.resolve().then(()=>j.recoveryDump()).then(d=>{
+  if(!status.isConnected)return;
+  if(d&&JSON.stringify(d)===used){status.textContent=RECOVERY_DONE+'（'+at.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})+' 時点の保存内容）';return}
+  if(d&&seq===r.seq){r.state='ready';r.dump=d;r.readAt=Date.now()}
+  status.textContent='保存しているあいだに、ほかの画面などで内容が変わりました。いま作成したファイルは最新ではありません。もう一度押して保存し直してください。元のデータは変更していません。';
+ },()=>{if(status.isConnected)status.textContent='作成したファイルが最新か確認できませんでした。もう一度押して保存し直してください。元のデータは変更していません。'});
 }
 // 第59回 (UX P1): the backup / recovery sheet is a dialog. Focus moves into it when it opens (the title, so the reason
 // is read first), Tab stays inside, Esc closes it, and the focus goes back to the control that opened it.
@@ -616,8 +691,10 @@ function openBackup(from){
  const sheet=doc.getElementById('sheet');if(!sheet)return;
  const close=el('button',{type:'button',class:'close',text:'閉じる'});close.addEventListener('click',()=>root.closeM?.());
  const counts=current();
- // 第78回: read once when the sheet opens, so the recovery file is written within the tap (no wait before the download).
- let journalDump=null;Promise.resolve(J()?.recoveryDump?.()).then(d=>{journalDump=d||null}).catch(e=>root.console?.error?.('あとこれ: 復旧調査用データの読み出し',e));
+ // 第78回: read when the sheet opens, so the recovery file is written within the tap (no wait before the download).
+ // 第79回: and read again on every change of the store while the sheet is open (recoveryReader).
+ const sheetNo=++recoverySheet;
+ const recoveryRead=recoveryReader(()=>sheetNo===recoverySheet&&!!modalEl?.classList.contains('on'));
  const exportBtn=el('button',{type:'button',class:'atk-backup-primary',text:'バックアップファイルを保存'});
  const file=el('input',{type:'file',accept:'application/json,.json',class:'atk-backup-file','aria-label':'バックアップファイルを選択'});
  const pick=el('button',{type:'button',class:'atk-backup-secondary',text:'バックアップから復元'});
@@ -699,12 +776,9 @@ function openBackup(from){
   // follows under its own heading, so its text (「写真を…ひとつのファイルに」) is not read as describing this file.
   const recovery=el('button',{type:'button',class:'atk-backup-primary atk-recovery-save',text:'復旧調査用データを保存（復元用ではありません）'});
   const recoveryStatus=el('p',{class:'atk-backup-status atk-recovery-status',role:'status'});
+  recoveryRead.buttons.push(recovery);if(recoveryRead.state==='reading')recovery.setAttribute('aria-busy','true');
   recovery.addEventListener('click',()=>{
-   try{
-    const snapshot=recoverySnapshot(storage(),journalDump);
-    download(JSON.stringify(snapshot,null,1),'atokore-recovery-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'.json','application/json');
-    recoveryStatus.textContent='復旧調査用ファイルを作成しました。「ファイル」で保存を確認してください。';
-   }catch(e){recoveryStatus.textContent='復旧調査用データを保存できませんでした。元のデータは変更していません。'}
+   saveRecovery(recoveryRead,recoveryStatus);
    try{recoveryStatus.scrollIntoView({block:'nearest'})}catch(e){}
   });
   const where=el('p',{class:'atk-backup-note',text:'保存先：この端末の「ファイル」（ダウンロード）。中身：この端末に保存されている在庫と操作履歴などのデータ、保存待ちの変更の記録。写真は含みません。'});
@@ -721,7 +795,7 @@ function openBackup(from){
  const undoSlot=el('div',{class:'atk-backup-undo-slot'});children.push(undoSlot);
  // 第78回: a copy that cannot be proven (which restore it belongs to, which history goes with it) is not offered;
  // the sheet says why, that nothing was changed, and how to keep the data and the copy on this device.
- Promise.resolve(root.AtokoreJournal?.undoCheck?.()).then(check=>{
+ Promise.resolve(checkUndo()).then(check=>{
   if(!check||!undoSlot.isConnected||check.code==='no-undo')return;
   if(check.ok&&valid(check.data)){
    const undo=el('button',{type:'button',class:'atk-backup-undo',text:'復元する前の状態に戻す'});undo.addEventListener('click',undoRestore);
@@ -731,12 +805,8 @@ function openBackup(from){
    text:(UNDO_UNPROVEN[check.code]||'この控えを確認できないため、')+'「復元する前の状態に戻す」は使えません。今のデータ・操作履歴・写真・控えはそのまま残しています。下のボタンで、今のデータと控えをこの端末に保存できます（復元用のファイルではありません。写真は含みません）。'});
   const save=el('button',{type:'button',class:'atk-backup-secondary atk-undo-recovery','aria-describedby':'atkUndoUnproven',text:'復旧調査用データを保存（復元用ではありません）'});
   const done=el('p',{class:'atk-backup-status atk-undo-recovery-status',role:'status'});
-  save.addEventListener('click',()=>{
-   try{
-    download(JSON.stringify(recoverySnapshot(storage(),journalDump),null,1),'atokore-recovery-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'.json','application/json');
-    done.textContent='復旧調査用ファイルを作成しました。「ファイル」で保存を確認してください。';
-   }catch(e){done.textContent='復旧調査用データを保存できませんでした。元のデータは変更していません。'}
-  });
+  recoveryRead.buttons.push(save);if(recoveryRead.state==='reading')save.setAttribute('aria-busy','true');
+  save.addEventListener('click',()=>saveRecovery(recoveryRead,done));
   undoSlot.replaceChildren(note,save,done);
  }).catch(e=>root.console?.error?.('あとこれ: 復元前の控えの確認',e));
  sheet.replaceChildren(...children);

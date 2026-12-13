@@ -67,6 +67,40 @@ test('migration: an older version\'s undo copy (localStorage) is imported once i
 });
 
 
+// 第79回 (R79-4): an older screen writes a newer undo copy (localStorage) while this one imports the copy it read.
+// The newer copy is never removed with the imported one, and no undo is offered from copies that disagree.
+test('migration: a newer older-version copy written during the import is kept, not removed', async ({ page }) => {
+  const newer = { at: 2, data: baseState({ items: [{ id: 8, name: 'テスト移行中の新しい控え', cat: '食料品', qty: 9, unit: '個' }], buys: [], routines: [] }) };
+  // The older screen writes at the moment the import puts the copy it read (between the read and the removal).
+  // (Matched on the write itself: WebKit's proper tail calls drop importUndo from the stack.)
+  await page.addInitScript(({ UNDO_LS, newer }) => {
+    const put = IDBObjectStore.prototype.put;
+    let once = false;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (!once && key === 'undo' && value && value.opId === 'legacy' && value.importRev !== undefined) { once = true; localStorage.setItem(UNDO_LS, JSON.stringify(newer)); }
+      return put.call(this, value, key);
+    };
+  }, { UNDO_LS, newer });
+  const s = await begin(page);
+  expect(s.undo).toEqual({ opId: 'legacy', data: previousUndo.data });
+  expect(JSON.parse(s.legacyUndo)).toEqual(newer);
+  await go(page, 'premium'); await page.locator('#atkBackupCard').click();
+  await expect(page.locator('#atkUndoUnproven')).toBeVisible();
+  await expect(page.locator('.atk-backup-undo')).toHaveCount(0);
+  // R79-3: the recovery file holds both disagreeing copies: the newer one as written and the imported one.
+  const save = page.locator('.atk-undo-recovery');
+  await expect(save).not.toHaveAttribute('aria-busy', 'true');
+  const [d] = await Promise.all([page.waitForEvent('download'), save.click()]);
+  const body = JSON.parse(require('node:fs').readFileSync(await d.path(), 'utf8'));
+  expect(JSON.parse(body.entries.find(e => e.key === UNDO_LS).raw)).toEqual(newer);
+  expect(body.journal.undoCopy.state78).toEqual(previousUndo.data);
+  await expect(page.locator('.atk-undo-recovery-status')).toContainText('時点の保存内容');
+  await page.reload(); await ready(page);
+  const again = await snap(page);
+  expect(again.undo).toEqual(s.undo); expect(JSON.parse(again.legacyUndo)).toEqual(newer);
+  expect(page.__errors).toEqual([]);
+});
+
 test('success: data, undo copy (the state before), history and photos are committed; reload does not apply twice', async ({ page }) => {
   const before = await begin(page);
   await pick(page);
@@ -95,6 +129,204 @@ test('success: data, undo copy (the state before), history and photos are commit
   expect(undone.undo).toBeNull();
   await go(page, 'premium'); await page.locator('#atkBackupCard').click();
   await expect(page.locator('.atk-backup-undo')).toHaveCount(0);
+  expect(page.__errors).toEqual([]);
+});
+
+// 第79回: after a restore and after an undo, the same tab keeps saving. The page's data was the journal's comparison
+// base itself, so an in-place edit right after (＋/− on a row, a row added to the list) showed on screen as 保存確定 and
+// was never written: gone at the next start.
+test('edits right after a restore and right after an undo in the same tab are saved and survive a reload', async ({ page }) => {
+  const before = await begin(page);
+  await pick(page);
+  await appConfirm(page, true);
+  await expect(page.locator('#atkSafetyBanner')).toContainText('復元しました（保存を確定しました');
+  const edit = (id, extraId) => page.evaluate(async ([id, extraId]) => {
+    adj(id, 1);
+    items.push({ id: extraId, name: '合成テスト追加', cat: '食料品', qty: 1, unit: '個' }); save();
+    await AtokoreJournal.flush();
+  }, [id, extraId]);
+  const committedRow = (id) => page.evaluate(async id => (await AtokoreJournal.readStored()).items.find(x => x.id === id) || null, id);
+  await edit(3, 901);
+  await expect.poll(async () => (await committedRow(3))?.qty).toBe(13);
+  expect(await committedRow(901)).toMatchObject({ name: '合成テスト追加', qty: 1 });
+  await page.reload(); await ready(page);
+  expect((await snap(page)).committed.items.map(x => [x.id, x.qty])).toEqual([[3, 13], [901, 1]]);
+  // The undo is refused by nothing here: these are ordinary edits of this version after the restore.
+  await go(page, 'premium'); await page.locator('#atkBackupCard').click();
+  await page.locator('.atk-backup-undo').click();
+  await appConfirm(page, true);
+  await expect(page.locator('#atkSafetyBanner')).toContainText('復元前の状態に戻しました（保存を確定しました');
+  expect((await snap(page)).committed).toEqual(before.committed);
+  await edit(1, 902);
+  await expect.poll(async () => (await committedRow(1))?.qty).toBe(2);
+  expect(await committedRow(902)).toMatchObject({ name: '合成テスト追加', qty: 1 });
+  await page.reload(); await ready(page);
+  const last = (await snap(page)).committed;
+  expect(last.items.map(x => [x.id, x.qty])).toEqual([[1, 2], [2, 2], [3, 6], [902, 1]]);
+  expect(last.buys).toEqual(before.committed.buys); expect(last.routines).toEqual(before.committed.routines);
+  expect(page.__errors).toEqual([]);
+});
+
+// ---- 第79回 (統括 R79-3): the recovery file holds the authoritative state as it is when the file is written -----
+// The sheet is opened with an undo copy that cannot be proven (a replace after the restore), so the recovery button
+// is offered while the journal works. The journal part is read at open and again on every change; a stale, missing or
+// unfinished read is never written as the latest state.
+test.describe('R79-3 recovery file freshness', () => {
+  const unprovenSheet = async page => {
+    await begin(page);
+    await pick(page);
+    await appConfirm(page, true);
+    await expect(page.locator('#atkSafetyBanner')).toContainText('復元しました（保存を確定しました');
+    await page.evaluate(async () => { const v = AtokoreJournal.view(); const d = JSON.parse(JSON.stringify(v.data)); d.items[0].qty = 33;
+      AtokoreJournal.replace(d, v.rev, v.has); await AtokoreJournal.flush(); });
+    await go(page, 'premium'); await page.locator('#atkBackupCard').click();
+    const save = page.locator('.atk-undo-recovery');
+    await expect(save).toBeVisible();
+    await expect(save).not.toHaveAttribute('aria-busy', 'true');
+    return save;
+  };
+  const tap = async (page, save) => {
+    const [d] = await Promise.all([page.waitForEvent('download'), save.click()]);
+    return JSON.parse(require('node:fs').readFileSync(await d.path(), 'utf8'));
+  };
+  const second = async page => { const b = await page.context().newPage(); b.__errors = []; b.on('pageerror', e => b.__errors.push(String(e)));
+    await b.goto(page.url(), { waitUntil: 'load' }); await ready(b); return b; };
+  // Another tab commits; this tab's journal part is read again before the commit is reported, so a tap that follows
+  // the notice has the change. The busy mark is set in the same task that learns of the change.
+  const otherCommits = async (page, b) => {
+    const rev = await b.evaluate(async () => { adj(3, 1); await AtokoreJournal.flush(); return AtokoreJournal.committedRev(); });
+    await expect.poll(() => page.evaluate(() => AtokoreJournal.committedRev())).toBe(rev);
+    return rev;
+  };
+  const done = page => page.locator('.atk-undo-recovery-status');
+
+  test('another tab changes the data after the sheet opened: the file holds that change', async ({ page }) => {
+    const save = await unprovenSheet(page);
+    const b = await second(page);
+    const rev = await otherCommits(page, b);
+    await expect(save).not.toHaveAttribute('aria-busy', 'true');
+    const body = await tap(page, save);
+    expect(body.journal.rev).toBe(rev);
+    expect(body.journal.state.items[0].qty).toBe(34);
+    expect(body.journal.state).toEqual(await page.evaluate(() => AtokoreJournal.readStored()));
+    expect(typeof body.journalReadAt).toBe('string'); expect(body.journalMissing).toBeUndefined();
+    await expect(done(page)).toContainText('復旧調査用ファイルを作成しました');
+    await expect(done(page)).toContainText('時点の保存内容');
+    expect(page.__errors).toEqual([]); expect(b.__errors).toEqual([]);
+  });
+
+  test('a change this sheet never heard of: the written file is reported as not the latest; the next tap writes the latest', async ({ page }) => {
+    const save = await unprovenSheet(page);
+    // A synthetic writer that does not notify (like a tab whose notice was lost): the authoritative record changes.
+    const changed = await page.evaluate(async KEY => {
+      const db = await new Promise((ok, no) => { const r = indexedDB.open(KEY + ':journal-v51', 1); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+      try { return await new Promise((ok, no) => { const tx = db.transaction(['state'], 'readwrite'), st = tx.objectStore('state'), g = st.get('main');
+        g.onsuccess = () => { const m = g.result; m.data.items[0].qty = 77; st.put(m, 'main'); }; tx.oncomplete = () => ok(true); tx.onerror = () => no(tx.error); }); }
+      finally { db.close(); }
+    }, KEY);
+    expect(changed).toBe(true);
+    const first = await tap(page, save);
+    expect(first.journal.state.items[0].qty).toBe(33);
+    await expect(done(page)).toContainText('いま作成したファイルは最新ではありません');
+    await expect(done(page)).not.toContainText('作成しました');
+    const next = await tap(page, save);
+    expect(next.journal.state.items[0].qty).toBe(77);
+    await expect(done(page)).toContainText('時点の保存内容');
+  });
+
+  test('every localStorage write refused (quota): the file is still written, with the authoritative part', async ({ page }) => {
+    const save = await unprovenSheet(page);
+    await page.evaluate(() => { Storage.prototype.setItem = function () { throw new DOMException('synthetic quota', 'QuotaExceededError'); }; });
+    const body = await tap(page, save);
+    expect(body.journal.state).toEqual(await page.evaluate(() => AtokoreJournal.readStored()));
+    expect(body.journalMissing).toBeUndefined();
+    await expect(done(page)).toContainText('時点の保存内容');
+  });
+
+  for (const fault of ['read-failed', 'unfinished']) test(`the journal part cannot be read (${fault}): no file claims the latest state`, async ({ page }) => {
+    const save = await unprovenSheet(page);
+    // Only the recovery read is hit (its own transaction is recognised by the caller): everything else keeps working.
+    await page.evaluate(fault => {
+      const open = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = function (...a) {
+        if (/recoveryDump/.test(new Error().stack || '')) {
+          if (fault === 'read-failed') throw new DOMException('synthetic read failure', 'UnknownError');
+          return { objectStore: () => ({ get: () => ({}) }) };   // never completes
+        }
+        return open.apply(this, a);
+      };
+    }, fault);
+    const b = await second(page);
+    await otherCommits(page, b);
+    let downloads = 0; page.on('download', () => { downloads++; });
+    if (fault === 'unfinished') {
+      // While the read runs nothing is written; the person is asked to tap again.
+      await expect(save).toHaveAttribute('aria-busy', 'true');
+      await save.click();
+      await expect(done(page)).toContainText('最新の保存内容を読み込んでいます');
+    }
+    await expect(save).not.toHaveAttribute('aria-busy', 'true', { timeout: 10000 });
+    const body = await tap(page, save);
+    expect(downloads).toBe(1);
+    expect(body.journal).toBeUndefined();
+    expect(body.journalMissing).toEqual({ reason: fault });
+    expect(body.entries.length).toBeGreaterThan(0);
+    await expect(done(page)).toContainText('確定済みの最新の内容は入っていません');
+    expect(page.__errors).toEqual([]); expect(b.__errors).toEqual([]);
+  });
+});
+
+// 第79回 (R79-4): offline, the worker's fallback can serve an older cached journal next to this page's data-safety.
+// A journal without this round's undo rule is never trusted to prove an undo copy: refused, nothing changes, and the
+// person is told a reload fixes it. (Here the older journal is this one without its rule mark.)
+test('a journal of an older round (cached script mix) offers no undo; after a reload with matching parts it does', async ({ page }) => {
+  // Every script is looked at (with E2E_BUNDLE the journal is inside a bundle chunk); exactly one carries the mark.
+  let mixed = true, marked = 0;
+  await page.route(/\.js(\?|$)/, async route => {
+    const res = await route.fetch(); let body = await res.text();
+    if (mixed && /undoRule:\s*79\s*,/.test(body)) { marked++; body = body.replace(/undoRule:\s*79\s*,/, ''); }
+    await route.fulfill({ response: res, body });
+  });
+  const before = await begin(page);
+  await pick(page);
+  await appConfirm(page, true);
+  await expect(page.locator('#atkSafetyBanner')).toContainText('復元しました（保存を確定しました');
+  expect(marked).toBe(1);
+  expect(await page.evaluate(() => AtokoreJournal.undoRule)).toBeUndefined();
+  const kept = await snap(page);
+  await go(page, 'premium'); await page.locator('#atkBackupCard').click();
+  await expect(page.locator('#atkUndoUnproven')).toContainText('アプリの更新の途中で、画面の部品の版がそろっていないため（再読み込みすると直ります）');
+  await expect(page.locator('.atk-backup-undo')).toHaveCount(0);
+  expect(await snap(page)).toEqual(kept);
+  mixed = false;
+  await page.reload(); await ready(page);
+  expect(await page.evaluate(() => AtokoreJournal.undoRule)).toBe(79);
+  await go(page, 'premium'); await page.locator('#atkBackupCard').click();
+  await page.locator('.atk-backup-undo').click();
+  await appConfirm(page, true);
+  await expect(page.locator('#atkSafetyBanner')).toContainText('復元前の状態に戻しました（保存を確定しました');
+  expect((await snap(page)).committed).toEqual(before.committed);
+  expect(page.__errors).toEqual([]);
+});
+
+// 第79回 (R79-4): the history is cleared on purpose after a restore. The undo says before it runs that the history goes
+// back to what it was when the copy was made (and that what changed after the restore is not kept); it runs once.
+test('history cleared on purpose after the restore: the undo says the history returns to the copy, and runs once', async ({ page }) => {
+  const before = await begin(page);
+  await pick(page);
+  await appConfirm(page, true);
+  await expect(page.locator('#atkSafetyBanner')).toContainText('復元しました（保存を確定しました');
+  await page.evaluate(async () => { await AtokoreJournal.changeHistory(null); });
+  expect(JSON.parse((await snap(page)).history)).toEqual([]);
+  await go(page, 'premium'); await page.locator('#atkBackupCard').click();
+  await page.locator('.atk-backup-undo').click();
+  await expect(page.locator('#atkConfirm')).toContainText('操作履歴も、退避した時点の内容（1件）に戻ります。復元のあとに変えた内容は残りません。');
+  await appConfirm(page, true);
+  await expect(page.locator('#atkSafetyBanner')).toContainText('復元前の状態に戻しました（保存を確定しました');
+  const undone = await snap(page);
+  expect(undone.committed).toEqual(before.committed); expect(undone.history).toBe(before.history); expect(undone.undo).toBeNull();
+  await page.reload(); await ready(page);
+  expect(await snap(page)).toMatchObject({ committed: before.committed, history: before.history, undo: null });
   expect(page.__errors).toEqual([]);
 });
 

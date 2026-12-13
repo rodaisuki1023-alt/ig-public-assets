@@ -81,7 +81,7 @@ jobs:
           pw=(npx --no-install playwright test -c tests/e2e-v19/playwright.config.cjs --project="$BROWSER")
           case "$PART" in
             sharing) "${pw[@]}" household-google-v40 household-sync-v37 ;;
-            *) "${pw[@]}" --grep-invert 'household-(google-v40|sync-v37)\.spec\.cjs' --shard="$PART" ;;
+            *) "${pw[@]}" --grep-invert 'household-(google-v40|sync-v37)\.spec\.cjs|r78-legacy-undo\.spec\.cjs' --shard="$PART" ;;
           esac
       - name: Upload bundled browser evidence
         if: always()

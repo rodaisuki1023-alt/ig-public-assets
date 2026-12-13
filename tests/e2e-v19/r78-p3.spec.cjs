@@ -31,6 +31,10 @@ for (const width of [320, 393]) test(`a notice shown while the save warning is u
   await page.setViewportSize({ width, height: 568 });
   await open(page, previous, { receiptExperimental: false });
   await go(page, 'stock');
+  // 第79回: the change is made once the storage has refused the unverified seed (its warning first, then the refused
+  // save's). WebKit sometimes ran the tap before that, and the later start-up warning replaced the save's: 2 of 20 on
+  // 556b6e6 (the fixture, not the product, decides the order).
+  await page.waitForFunction(() => window.AtokoreJournal?.failed?.() === true);
   await page.evaluate(() => adj(2, 1));
   const banner = page.locator('#atkSafetyBanner');
   await expect(banner).toContainText('保存できませんでした');

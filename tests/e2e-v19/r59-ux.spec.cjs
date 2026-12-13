@@ -43,6 +43,7 @@ test('recovery sheet (320×568): the reason, where the file goes and the recover
   expect((await box(save)).y + (await box(save)).height, 'button on the first screen of the sheet').toBeLessThanOrEqual(568 + Math.max(0, sheetTop));
   expect(await page.evaluate(() => { const s = [...document.querySelectorAll('#sheet button')]; return s.findIndex(b => b.textContent.includes('復旧調査用')) < s.findIndex(b => b.textContent === 'バックアップファイルを保存'); })).toBe(true);
   await page.screenshot({ path: info.outputPath('recovery-sheet-320.png') });
+  await expect(save).not.toHaveAttribute('aria-busy', 'true');
   const [file] = await Promise.all([page.waitForEvent('download'), save.click()]);
   expect(file.suggestedFilename()).toMatch(/^atokore-recovery-\d{8}\.json$/);
   const done = page.locator('#sheet .atk-recovery-status');

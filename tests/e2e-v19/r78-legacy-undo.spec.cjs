@@ -66,7 +66,7 @@ test.describe('older versions and this version restore and undo on one origin', 
     await page.locator('#atkBackupCard').click();
     await page.locator('.atk-backup-file').setInputFiles({ name: 'synthetic.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(f)) });
     await page.locator('#atkConfirm .atk-confirm-primary').click();
-    await until(page, async q => (await AtokoreJournal.readStored()).items[0]?.qty === q, f.data.items[0].qty);
+    await until(page, async q => (await AtokoreJournal.readStored()).items[0]?.qty === q, (f.data || f.backup.data).items[0].qty);
     await until(page, async () => !(await AtokoreJournal.readWholeMeta?.())?.post);
   }
   async function openSheet(page) {
@@ -96,6 +96,8 @@ test.describe('older versions and this version restore and undo on one origin', 
     const save = page.locator('.atk-undo-recovery');
     const box = await save.boundingBox();
     expect(box.height).toBeGreaterThanOrEqual(44);
+    // 第79回: the journal part is being read while the button is busy; a tap then writes nothing.
+    await expect(save).not.toHaveAttribute('aria-busy', 'true');
     const [download] = await Promise.all([page.waitForEvent('download'), save.click()]);
     const body = JSON.parse(require('node:fs').readFileSync(await download.path(), 'utf8'));
     expect(body.app).toBe('atokore-journal-recovery');
@@ -303,6 +305,126 @@ test.describe('older versions and this version restore and undo on one origin', 
       await now.evaluate(() => { IDBObjectStore.prototype.put = window.__r78put; });
       await undoUi(now);
       expect(view(await raw(now))).toMatchObject({ qty: 5, undoOp: null, post: null });
+    } finally { await context.close(); }
+  });
+
+  // ---- 第79回 (統括 R79-2): whole replacements after this version's restore --------------------------------------
+  // After a restore here, a replace (the family sync's server view; also when it came with an ordinary edit) or ANY
+  // commit of an older version (its log cannot tell a replace from an edit) supersedes the copy: refused, nothing
+  // changes. An ordinary edit of this version stays undoable (control).
+  const logsAfter = (r, rev) => r.log.map(([, e]) => e).filter(e => e.rev > rev);
+  for (const withEdit of [false, true]) test(`J this version's replace${withEdit ? ' with an ordinary edit' : ''} after the restore — refused, nothing changes`, async ({ browser }, info) => {
+    const context = await pages(await browser.newContext({ ...info.project.use, serviceWorkers: 'block' }));
+    try {
+      const now = await context.newPage(); await load(now, APP);
+      await restoreUi(now, NEW_FILE);
+      const restored = view(await raw(now));
+      // The family sync's call: a whole state computed from the current view (synthetic server state, qty 33).
+      await now.evaluate(async withEdit => { const v = AtokoreJournal.view(); const d = JSON.parse(JSON.stringify(v.data)); d.items[0].qty = 33;
+        AtokoreJournal.replace(d, v.rev, v.has); if (withEdit) adj(71, 1); await AtokoreJournal.flush(); }, withEdit);
+      await until(now, async q => { await AtokoreJournal.flush(); return (await AtokoreJournal.readStored()).items[0]?.qty === q; }, withEdit ? 34 : 33);
+      const r = await raw(now);
+      const later = logsAfter(r, restored.rev);
+      console.log('EVIDENCE J ' + withEdit + ' ' + JSON.stringify(later));
+      expect(later.some(e => e.replace === true && e.by === 78)).toBe(true);
+      if (withEdit) expect(later.some(e => e.by === 78 && e.ops.length > 0)).toBe(true);
+      await refusedUi(now, '家族共有の同期や古い版の画面などで全体の置き換えが行われたため');
+      await now.reload({ waitUntil: 'load' }); await now.evaluate(async () => { await AtokoreJournal.ready; await AtokoreDataSafety.startChecked(); });
+      await refusedUi(now, '家族共有の同期や古い版の画面などで全体の置き換えが行われたため');
+      expect(now.__errors).toEqual([]);
+    } finally { await context.close(); }
+  });
+  for (const v of OLD) for (const kind of ['edit', 'replace+edit']) test(`K ${v} ${kind} after this version's restore — any older commit is unprovable: refused, nothing changes`, async ({ browser }, info) => {
+    const context = await pages(await browser.newContext({ ...info.project.use, serviceWorkers: 'block' }));
+    try {
+      const now = await context.newPage(), old = await context.newPage();
+      await load(now, APP); await load(old, oldUrl(v));
+      await restoreUi(now, NEW_FILE);
+      const restored = view(await raw(now));
+      await old.reload({ waitUntil: 'load' }); await old.evaluate(async () => { await AtokoreJournal.ready; await AtokoreDataSafety.startChecked?.(); });
+      await old.evaluate(async kind => {
+        if (kind !== 'edit') { const w = AtokoreJournal.view(); const d = JSON.parse(JSON.stringify(w.data)); d.items[0].qty = 33; AtokoreJournal.replace(d, w.rev, w.has); }
+        adj(71, 1); await AtokoreJournal.flush(); }, kind);
+      await until(old, async q => { await AtokoreJournal.flush(); return (await AtokoreJournal.readStored()).items[0]?.qty === q; }, kind === 'edit' ? 14 : 34);
+      await now.reload({ waitUntil: 'load' }); await now.evaluate(async () => { await AtokoreJournal.ready; await AtokoreDataSafety.startChecked(); });
+      const r = await raw(now), later = logsAfter(r, restored.rev);
+      console.log('EVIDENCE K ' + v + ' ' + kind + ' ' + JSON.stringify(later));
+      // The older commit carries no version mark; with a replace it looks exactly like an ordinary edit.
+      expect(later.length).toBeGreaterThan(0);
+      expect(later.every(e => e.by === undefined && !e.replace && !e.whole && e.ops.length > 0)).toBe(true);
+      await refusedUi(now, '古い版の画面で保存された変更があり、全体の置き換えかどうかを確かめられないため');
+      expect(now.__errors).toEqual([]);
+      // 第79回 (R79-4): the older tab is closed and the app starts again: still refused, nothing changed.
+      const kept = await raw(now);
+      await old.close(); await now.close();
+      const again = await context.newPage(); await load(again, APP);
+      expect(await raw(again)).toEqual(kept);
+      await refusedUi(again, '古い版の画面で保存された変更があり、全体の置き換えかどうかを確かめられないため');
+      expect(again.__errors).toEqual([]);
+    } finally { await context.close(); }
+  });
+  // ---- 第79回 (統括 R79-4): photos and partial backups with an older version's restore in between ----------------
+  // A photo of the starting product; this version restores a file whose photos are complete (one photo) or a partial
+  // backup (no photos); an older version restores a file with its own photo; this version undoes the older restore.
+  // The photos after the undo are exactly those before the older restore (or the undo is refused with nothing changed).
+  const jpeg = n => Buffer.from([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1, n]).toString('base64');
+  const photoView = r => r.photos.filter(([k]) => typeof k === 'string' && k.startsWith('[')).map(([k, v]) => [k, JSON.stringify(v)]).sort();
+  const seedPhoto = page => page.evaluate(async ({ PHOTO_DB, key }) => {
+    const db = await new Promise((ok, no) => { const r = indexedDB.open(PHOTO_DB, 1); r.onupgradeneeded = () => r.result.createObjectStore('photos'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+    await new Promise((ok, no) => { const tx = db.transaction('photos', 'readwrite'); tx.objectStore('photos').put({ bytes: new Uint8Array([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1, 0]) }, key); tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+    db.close();
+  }, { PHOTO_DB, key: JSON.stringify(['71', '合成初期在庫', '個']) });
+  const NEW_DATA = NEW_FILE.data;
+  const newFiles = {
+    complete: { app: 'atokore', format: 3, photoCompleteness: 'complete', photoCount: 1, data: NEW_DATA, history: NEW_FILE.history,
+      photos: [{ id: '71', name: '合成最新版在庫', unit: '個', jpeg: jpeg(1) }] },
+    partial: { app: 'atokore-partial-backup', format: 3, photoCompleteness: 'partial',
+      backup: { app: 'atokore', format: 3, data: NEW_DATA, history: NEW_FILE.history, photos: [] } },
+  };
+  const OLD_PHOTO_FILE = { ...OLD_FILE, photos: [{ id: '71', name: '合成旧版在庫', unit: '個', jpeg: jpeg(2) }] };
+  for (const v of IDB_OLD) for (const kind of ['complete', 'partial']) test(`N ${v} ${kind}: new restore, older restore with a photo, new undo — the photos are those before the older restore`, async ({ browser }, info) => {
+    const context = await pages(await browser.newContext({ ...info.project.use, serviceWorkers: 'block' }));
+    try {
+      const old = await context.newPage(), now = await context.newPage();
+      await load(old, oldUrl(v)); await load(now, APP);
+      await seedPhoto(now);
+      const start = photoView(await raw(now));
+      await restoreUi(now, newFiles[kind]);
+      const afterNew = await raw(now);
+      await old.reload({ waitUntil: 'load' }); await old.evaluate(async () => { await AtokoreJournal.ready; await AtokoreDataSafety.startChecked?.(); });
+      await restoreUi(old, OLD_PHOTO_FILE);
+      await now.reload({ waitUntil: 'load' }); await now.evaluate(async () => { await AtokoreJournal.ready; await AtokoreDataSafety.startChecked(); });
+      const afterOld = await raw(now);
+      console.log('EVIDENCE N ' + v + ' ' + kind + ' ' + JSON.stringify({ start, afterNew: photoView(afterNew), afterOld: photoView(afterOld), undo: view(afterOld) }));
+      expect(view(afterOld).qty).toBe(27);
+      await openSheet(now);
+      if (await now.locator('.atk-backup-undo').count()) {
+        await undoUi(now);
+        const undone = await raw(now);
+        console.log('EVIDENCE N-undone ' + v + ' ' + kind + ' ' + JSON.stringify({ photos: photoView(undone), view: view(undone) }));
+        expect(view(undone)).toMatchObject({ qty: 13, undoOp: null, post: null });
+        expect(photoView(undone)).toEqual(photoView(afterNew));
+        await now.reload({ waitUntil: 'load' }); await now.evaluate(async () => { await AtokoreJournal.ready; await AtokoreDataSafety.startChecked(); });
+        expect(await raw(now)).toEqual(undone);
+      } else {
+        await now.evaluate(() => closeM?.());
+        await refusedUi(now, '');
+        expect(await raw(now)).toEqual(afterOld);
+      }
+      expect(now.__errors).toEqual([]);
+    } finally { await context.close(); }
+  });
+
+  test('L control: an ordinary edit of this version after the restore — the undo is offered and works once', async ({ browser }, info) => {
+    const context = await pages(await browser.newContext({ ...info.project.use, serviceWorkers: 'block' }));
+    try {
+      const now = await context.newPage(); await load(now, APP);
+      await restoreUi(now, NEW_FILE);
+      await now.evaluate(() => adj(71, 1));
+      await until(now, async () => { await AtokoreJournal.flush(); return (await AtokoreJournal.readStored()).items[0]?.qty === 14; });
+      expect(view(await raw(now)).qty).toBe(14);
+      await undoUi(now);
+      expect(view(await raw(now))).toMatchObject({ qty: 5, undoOp: null, post: null, history: [] });
     } finally { await context.close(); }
   });
 });

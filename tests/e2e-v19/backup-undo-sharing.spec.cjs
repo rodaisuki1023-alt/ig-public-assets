@@ -31,19 +31,24 @@ test('undo of an earlier local restore cannot replace a joined household on eith
     await expect(b.page.locator('#atkHouseholdStatus')).toHaveText(/^(\d+人で共有中|家族と共有中)$/);
     const beforeA = await stored(a.page), beforeB = await stored(b.page);
     const undoBefore = await a.page.evaluate(k => localStorage.getItem(k + 'BeforeRestore'), KEY);
+    // 第79回: joining made the family sync write its server view as a whole (a replace of this version) after the
+    // restore this copy belongs to, so the copy is superseded: the journal refuses it, and the sheet offers no undo,
+    // says why, and shows that restoring is blocked while sharing. (A copy still offered when the person joins is
+    // refused at the tap with the sharing banner: the next test.)
+    expect(await a.page.evaluate(() => AtokoreJournal.undoCheck())).toMatchObject({ ok: false, code: 'undo-superseded' });
     await a.page.evaluate(() => atkOpenBackup());
-    await a.page.click('.atk-backup-undo');
-    // If old code asks, exercise the dangerous confirmation rather than stopping at its dialog.
-    if (await a.page.locator('#atkConfirm').count()) await appConfirm(a.page, true);
+    await expect(a.page.locator('#atkUndoUnproven')).toContainText('家族共有の同期');
+    await expect(a.page.locator('.atk-backup-undo')).toHaveCount(0);
+    await expect(a.page.locator('.atk-backup-blocked')).toContainText('家族共有に参加している間');
     // Let the real local-first watcher notice changes, then explicitly synchronize both devices.
     await a.page.waitForTimeout(1700);
     await a.page.evaluate(() => AtokoreHousehold.syncNow());
     await b.page.evaluate(() => AtokoreHousehold.syncNow());
     const afterA = await stored(a.page), afterB = await stored(b.page);
     console.info(JSON.stringify({ scenario: 'undo-while-sharing', localUnchanged: JSON.stringify(afterA) === JSON.stringify(beforeA), partnerUnchanged: JSON.stringify(afterB) === JSON.stringify(beforeB) }));
-    await expect(a.page.locator('#atkSafetyBanner')).toContainText('家族共有に参加している間');
     expect(afterA).toEqual(beforeA); expect(afterB).toEqual(beforeB);
     expect(await a.page.evaluate(k => localStorage.getItem(k + 'BeforeRestore'), KEY)).toBe(undoBefore);
+    expect(await a.page.evaluate(() => AtokoreJournal.undoCheck())).toMatchObject({ ok: false, code: 'undo-superseded' });
     expect(a.page.__errors).toEqual([]); expect(b.page.__errors).toEqual([]);
   } finally { await a.ctx.close(); await b.ctx.close(); }
 });

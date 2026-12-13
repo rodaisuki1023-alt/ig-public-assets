@@ -390,7 +390,8 @@ async function refreshFromOther(){
 //    history it belongs to (historyV68) and the older localStorage copy present when it was made (lsUndo);
 //  - before an undo, in the screen AND again inside the commit transaction, judgeUndo proves that the copy is the
 //    copy of the restore committed at toRev (applied + log), that nothing replaced the whole state after it (no
-//    whole-state or older-version replace commit in the log, no older localStorage copy written meanwhile), and
+//    whole-state commit, no replace of this version, no commit of an older version at all (its log cannot tell a
+//    replace from an edit), no older localStorage copy written meanwhile), and
 //    which history belongs to it:
 //      own / 176a938 copy: the history captured with it;
 //      older IndexedDB copy: the current history when the history record has provably not changed since the
@@ -425,8 +426,16 @@ function judgeUndo({cur,prior,record,appliedRev,logs,lsRaw}){
  }
  const later=logs.filter(e=>e&&e.rev>since);
  if(later.length!==cur.rev-since)return no('undo-unverified');      // a gap (log pruned): not provable
- for(const e of later)if(e.whole||(e.by!==UNDO_V&&Array.isArray(e.ops)&&!e.ops.length))return no('undo-superseded');
+ // 第79回: any whole replacement after the copy's restore supersedes it — a restore/undo (whole), this version's
+ // replace (the family sync's server view, a state rebuilt after the data was reset: replace:true, also when it
+ // came with ordinary edits), or an older version's replace. An older version logs a replace with ordinary edits
+ // as ordinary edits (no mark), so ANY commit of an older version after the restore leaves the copy unprovable.
+ // (A disagreeing older copy in localStorage is named first: the recovery file then holds both copies.)
  if(kind==='v78'?lsMark(lsRaw)!==(prior.lsUndo??null):lsRaw!==null)return no('undo-conflict');
+ for(const e of later){
+  if(e.whole||e.replace)return no('undo-superseded');
+  if(e.by!==UNDO_V)return no(Array.isArray(e.ops)&&!e.ops.length?'undo-superseded':'undo-older-write');
+ }
  let basis,history=null;
  if(kind==='v78'||kind==='v68'){basis='snapshot';history=prior.historyV68.slice(0,200)}
  else if(kind==='legacy-ls')basis='keep';
@@ -517,8 +526,10 @@ async function adoptWhole(res){
  if(res.already){const cur=await readCommitted();if(cur)committed=cur}
  else committed={rev:res.rev,data:res.data};
  adoptHistory(res.history);
- base=clone(replayView());assignMemory(base);
- writeCache(base);                                  // display copy only; a failure is logged, init rewrites it
+ // 第79回: the page's data and `base` must be separate copies. They were one object, so the next in-place edit after a
+ // restore or an undo in this tab (＋/−, a new row) changed `base` too: no difference, nothing saved, yet shown.
+ const s=replayView();base=clone(s);assignMemory(s);
+ writeCache(s);                                     // display copy only; a failure is logged, init rewrites it
  try{channel?.postMessage({rev:committed.rev,tab:TAB})}catch(_){}
  for(const f of listeners)try{f({own:true,rev:committed.rev,whole:true})}catch(_){}
  return res;
@@ -795,6 +806,7 @@ root.AtokoreJournal=Object.freeze({
  readStored:async()=>{if(!db)return null;const c=await readCommitted();return c?clone(c.data):null},
  pendingCount:()=>pending.length,
  restoreWhole,undoWhole,wholeRev,readWholeMeta,undoCheck,recoveryDump,finishPost,importUndo,settleStage,
+ undoRule:79,                                     // 第79回: the undo-copy rule of this round (checked by data-safety)
  history:()=>clone(historyView?.entries)||[], readHistory, changeHistory, historyStatus, preserveLegacyHistory,
  historyRecovery:()=>clone(historyView),
  onHistory:f=>{historyListeners.add(f);return()=>historyListeners.delete(f)},
